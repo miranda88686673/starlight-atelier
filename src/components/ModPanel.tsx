@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Clock,
   Crown,
+  Github,
   KeyRound,
   Layers,
   LifeBuoy,
@@ -41,6 +42,7 @@ import { resilientApiRequest } from '../utils/apiClient';
 import { StaffDirectory, type StaffBotEditorPayload } from './StaffDirectory';
 import { AdminMasterPanel } from './staff/AdminMasterPanel';
 import { CommunityDevOpsPanel } from './staff/CommunityDevOpsPanel';
+import { GithubVercelBridgePanel } from './staff/GithubVercelBridgePanel';
 import { ModeratorSupportPanel } from './staff/ModeratorSupportPanel';
 import { GlobalDesignerWorkbench } from './staff/GlobalDesignerWorkbench';
 
@@ -49,7 +51,8 @@ export type StaffPanelSubTab =
   | 'overview'
   | 'cm'
   | 'moderation'
-  | 'designer';
+  | 'designer'
+  | 'devops';
 
 interface ModPanelProps {
   currentUser: UserAccount;
@@ -247,6 +250,9 @@ export const ModPanel: React.FC<ModPanelProps> = ({
     }
     if (hasMasterKey || coreRole === 'designer') {
       tabs.push({ id: 'designer', label: 'Designer Global', Icon: Layers });
+    }
+    if (hasMasterKey) {
+      tabs.push({ id: 'devops', label: 'GitHub & Vercel', Icon: Github });
     }
     return tabs;
   }, [coreRole, hasMasterKey, isOfficialSupport]);
@@ -721,6 +727,10 @@ export const ModPanel: React.FC<ModPanelProps> = ({
           onCreateCustomRoomTemplate={onCreateCustomRoomTemplate}
           onCreateCustomWallpaper={onCreateCustomWallpaper}
         />
+      )}
+
+      {activeSubTab === 'devops' && hasMasterKey && (
+        <GithubVercelBridgePanel currentUser={currentUser} />
       )}
     </div>
   );

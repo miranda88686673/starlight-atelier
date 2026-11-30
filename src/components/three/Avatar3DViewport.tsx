@@ -38,6 +38,7 @@ interface Avatar3DViewportProps {
   heightClassName?: string;
   backgroundHex?: string;
   backgroundImageUrl?: string;
+  isVip?: boolean;
   baseGlbUrl?: string;
   sourceOrientation?: SourceAxisOrientation;
 }
@@ -57,6 +58,7 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
   heightClassName = 'h-[430px]',
   backgroundHex = '#F6F1EA',
   backgroundImageUrl,
+  isVip = false,
   baseGlbUrl,
   sourceOrientation,
 }) => {
@@ -117,13 +119,16 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
 
     createStudioLighting(scene, { isSoftware: bundle.isSoftware });
 
-    // Pedestal discreto de boutique ancorado no chão (y = 0)
-    const pedestalGeo = new THREE.CylinderGeometry(0.68, 0.74, 0.05, 36);
+    // Pedestal de boutique com acabamento em ouro brilhante para VIP ou cinza polido padrão
+    const pedestalGeo = new THREE.CylinderGeometry(0.68, 0.74, 0.05, 48);
     const pedestalMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color('#EBE1D4'),
-      roughness: 0.35,
-      metalness: 0.08,
-      clearcoat: 0.3,
+      color: new THREE.Color(isVip ? '#2D2314' : '#E5E0DA'),
+      roughness: isVip ? 0.18 : 0.32,
+      metalness: isVip ? 0.82 : 0.05,
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.15,
+      emissive: new THREE.Color(isVip ? '#F59E0B' : '#000000'),
+      emissiveIntensity: isVip ? 0.15 : 0,
     });
     const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
     pedestal.position.y = -0.025;
@@ -131,8 +136,14 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
     scene.add(pedestal);
 
     const rimRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.7, 0.012, 8, 40),
-      new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.25, metalness: 0.85 })
+      new THREE.TorusGeometry(0.7, 0.014, 10, 48),
+      new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(isVip ? '#FDE047' : '#94A3B8'),
+        roughness: 0.15,
+        metalness: 0.92,
+        emissive: new THREE.Color(isVip ? '#EAB308' : '#334155'),
+        emissiveIntensity: isVip ? 0.45 : 0.05,
+      })
     );
     rimRing.rotation.x = Math.PI / 2;
     rimRing.position.y = 0.002;

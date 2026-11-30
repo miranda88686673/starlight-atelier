@@ -1108,6 +1108,7 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
               heightClassName="h-[400px] sm:h-[430px]"
               backgroundHex="#F6F1EA"
               backgroundImageUrl={playerState.profileAvatarBgUrl}
+              isVip={isVipAccount(account)}
             />
 
             {/* Resumo das peças vestidas no momento */}
