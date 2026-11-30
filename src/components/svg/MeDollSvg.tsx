@@ -2103,6 +2103,28 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
               </g>
             );
           }
+          if (dynAcc.threeSpec?.garmentSilhouette === 'acc_black_dragon' || dynAcc.id === 'legendary_dragao_negro_eclipse') {
+            return (
+              <g key={dynAcc.id} transform="translate(210, 118)">
+                {/* Asas dracônicas negras com diamantes vermelhos nas pontas */}
+                <path d="M-3,12 L-28,-10 L-22,6 L-14,4 L-10,14 Z" fill="#0B0B10" stroke="#272733" strokeWidth="1.1" />
+                <path d="M11,12 L36,-10 L30,6 L22,4 L18,14 Z" fill="#0B0B10" stroke="#272733" strokeWidth="1.1" />
+                <polygon points="-28,-14 -24,-9 -28,-4 -32,-9" fill="#EF4444" stroke="#FCA5A5" strokeWidth="0.6" />
+                <polygon points="36,-14 40,-9 36,-4 32,-9" fill="#EF4444" stroke="#FCA5A5" strokeWidth="0.6" />
+                {/* Corpo e patas negras */}
+                <ellipse cx="4" cy="16" rx="12" ry="8.5" fill="#0E0E14" stroke="#27273A" strokeWidth="1.1" />
+                <rect x="-4" y="21" width="3.5" height="9" rx="1.5" fill="#0B0B10" />
+                <rect x="8" y="21" width="3.5" height="9" rx="1.5" fill="#0B0B10" />
+                {/* Cabeça e olhos vermelhos brilhantes */}
+                <circle cx="13" cy="6" r="6.5" fill="#0B0B10" stroke="#27273A" strokeWidth="1.1" />
+                <polygon points="9,1 12,-7 15,2" fill="#27273A" />
+                <circle cx="15.5" cy="5.2" r="1.7" fill="#FF1E38" />
+                {/* Cauda com ponta diamante vermelha */}
+                <path d="M-8,17 Q-22,22 -18,31" fill="none" stroke="#0E0E14" strokeWidth="3.2" strokeLinecap="round" />
+                <polygon points="-18,28 -15,32 -18,36 -21,32" fill="#EF4444" />
+              </g>
+            );
+          }
           if (dynAcc.threeSpec?.garmentSilhouette === 'acc_white_tiger' || dynAcc.id === 'legendary_tigre_branco') {
             return (
               <g key={dynAcc.id} transform="translate(206, 430)">

@@ -1,10 +1,12 @@
 import * as THREE from 'three';
-import type {
-  PurchasableWallpaperItem,
-  RoomBackdropTheme,
-  RoomInteractiveProp,
-  SuiteThemeId,
+import {
+  isMusicRoomProp,
+  type PurchasableWallpaperItem,
+  type RoomBackdropTheme,
+  type RoomInteractiveProp,
+  type SuiteThemeId,
 } from '../types/game';
+import { buildFurniture3D } from './furniture3d';
 import {
   getMarbleFloorTexture,
   getSkyscraperWindowTexture,
@@ -3143,7 +3145,33 @@ export function buildRoomStage3D(opts: {
       metalness: 0.85,
     });
 
-    if (prop.kind === 'sofa') {
+    if (isMusicRoomProp(prop)) {
+      const musicTemplate =
+        prop.templateId ??
+        ((prop.label || '').toLowerCase().includes('jukebox')
+          ? 'tpl_jukebox'
+          : (prop.label || '').toLowerCase().includes('vitrola') ||
+              (prop.label || '').toLowerCase().includes('caixa')
+            ? 'tpl_caixa_som'
+            : 'tpl_dj');
+      const musicGroup = buildFurniture3D({
+        id: prop.furnitureId || prop.id,
+        name: prop.label,
+        category: 'Superfícies',
+        width: musicTemplate === 'tpl_jukebox' ? 112 : musicTemplate === 'tpl_caixa_som' ? 132 : 184,
+        height: 122,
+        price: 0,
+        defaultZ: 4,
+        swatchColor: prop.primaryColor || '#1E1B2E',
+        secondaryColor: '#18181B',
+        accentColor: prop.accentColor || '#EC4899',
+        pattern: 'neon',
+        templateId: musicTemplate,
+        isVipOnly: (prop.furnitureId || '').includes('vip'),
+      });
+      pGroup.userData.isMusicPlayer = true;
+      pGroup.add(musicGroup);
+    } else if (prop.kind === 'sofa') {
       const seat = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.24, 0.65), pMat);
       seat.position.y = 0.24;
       seat.castShadow = true;

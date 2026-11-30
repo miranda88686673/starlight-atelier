@@ -16,22 +16,23 @@ import type {
   StaffAuditLogEntry,
   StateSyncPatchPayload,
 } from '../src/core/schemas/dbSchema.ts';
-import type {
-  BanReviewRequest,
-  MarketListing,
-  NewsPost,
-  PlayerProgressState,
-  PremiumOrder,
-  PremiumPixConfig,
-  RoomAvatarPresence,
-  RoomChatMessage,
-  RoomDef,
-  RoomHealthMetric,
-  ServerRegion,
-  SupportModMessage,
-  SupportTicket,
-  UserAccount,
-  WorldModerationState,
+import {
+  MAIN_LOBBY_DEFAULT_DJ_TRACK,
+  type BanReviewRequest,
+  type MarketListing,
+  type NewsPost,
+  type PlayerProgressState,
+  type PremiumOrder,
+  type PremiumPixConfig,
+  type RoomAvatarPresence,
+  type RoomChatMessage,
+  type RoomDef,
+  type RoomHealthMetric,
+  type ServerRegion,
+  type SupportModMessage,
+  type SupportTicket,
+  type UserAccount,
+  type WorldModerationState,
 } from '../src/types/game.ts';
 import type { SharedRoomsSnapshot } from '../src/utils/realtime.ts';
 import {
@@ -204,6 +205,10 @@ function sanitizePlayerProgressV4Server(
     ownedWallpaperIds: Array.isArray(progress.ownedWallpaperIds)
       ? Array.from(new Set([...(base.ownedWallpaperIds ?? []), ...progress.ownedWallpaperIds]))
       : [...(base.ownedWallpaperIds ?? [])],
+    ownedAnimationIds: Array.isArray(progress.ownedAnimationIds)
+      ? Array.from(new Set([...(base.ownedAnimationIds ?? ['anim_aceno_amigavel']), ...progress.ownedAnimationIds]))
+      : [...(base.ownedAnimationIds ?? ['anim_aceno_amigavel'])],
+    activeDanceId: typeof progress.activeDanceId === 'string' ? progress.activeDanceId : undefined,
     equipped:
       progress.equipped && typeof progress.equipped === 'object'
         ? progress.equipped
@@ -255,12 +260,22 @@ function sanitizeRoomsSnapshotNoBots(
       equipped: cleanEq,
     };
   }
+  const nextDjTracks = { ...(snapshot.djTracksByRoom ?? {}) };
+  let seeded = Boolean(snapshot.defaultLobbyTrackSeeded);
+  if (!seeded && !nextDjTracks.lounge_party) {
+    nextDjTracks.lounge_party = {
+      ...MAIN_LOBBY_DEFAULT_DJ_TRACK,
+      startedAt: Date.now(),
+    };
+    seeded = true;
+  }
   return {
     ...snapshot,
     customRooms: Array.isArray(snapshot.customRooms) ? snapshot.customRooms : [],
     messagesByRoom: snapshot.messagesByRoom ?? {},
     kicks: Array.isArray(snapshot.kicks) ? snapshot.kicks : [],
-    djTracksByRoom: snapshot.djTracksByRoom ?? {},
+    djTracksByRoom: nextDjTracks,
+    defaultLobbyTrackSeeded: seeded,
     officialOverrides: snapshot.officialOverrides ?? {},
     presences: nextPresences,
   };
@@ -272,7 +287,13 @@ function createDefaultRoomsSnapshotServer(): SharedRoomsSnapshot {
     messagesByRoom: {},
     customRooms: [],
     kicks: [],
-    djTracksByRoom: {},
+    djTracksByRoom: {
+      lounge_party: {
+        ...MAIN_LOBBY_DEFAULT_DJ_TRACK,
+        startedAt: Date.now(),
+      },
+    },
+    defaultLobbyTrackSeeded: true,
     officialOverrides: {},
   };
 }
@@ -337,6 +358,9 @@ function mergeRoomsSnapshot(
       ...(cleanExisting.djTracksByRoom ?? {}),
       ...(cleanIncoming.djTracksByRoom ?? {}),
     },
+    defaultLobbyTrackSeeded: Boolean(
+      cleanExisting.defaultLobbyTrackSeeded || cleanIncoming.defaultLobbyTrackSeeded,
+    ),
     officialOverrides: {
       ...(cleanExisting.officialOverrides ?? {}),
       ...(cleanIncoming.officialOverrides ?? {}),

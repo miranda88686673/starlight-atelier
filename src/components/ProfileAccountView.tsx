@@ -18,18 +18,20 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Trophy,
   UserCheck,
   Users,
   Wand2,
   X,
 } from 'lucide-react';
-import { ACCOUNT_COUNTRIES } from '../data/catalog';
+import { ACCOUNT_COUNTRIES, GLOBAL_ROOMS } from '../data/catalog';
 import {
   AvatarDisplayMode,
   CATEGORY_LABELS,
   ClothingCategory,
   ClothingItem,
   DEFAULT_FACE_CUSTOMIZATION,
+  EventTrophyVisualVariant,
   PlayerProgressState,
   PresenceStatus,
   ProfileBannerConfig,
@@ -37,6 +39,7 @@ import {
   RoomId,
   ServerRegion,
   UserAccount,
+  WorldModerationState,
 } from '../types/game';
 import {
   canonicalCharacterKey,
@@ -75,6 +78,7 @@ import {
 } from './ProfileAnimatedBanner';
 import { ProfileAvatar } from './ProfileAvatar';
 import { STAFF_ROLE_BADGE_META, StaffRoleBadge, VipBadge } from './StaffDirectory';
+import { TrophyGlassShelf } from './TrophyGlassShelf';
 import { Avatar3DViewport } from './three/Avatar3DViewport';
 import { ThreeRoomThumbnail } from './three/ThreeItemThumbnail';
 
@@ -83,6 +87,14 @@ interface ProfileAccountViewProps {
   playerState: PlayerProgressState;
   deletedItemIds: string[];
   catalog?: ClothingItem[];
+  worldState?: WorldModerationState;
+  onAwardEventTrophy?: (input: {
+    targetUsername: string;
+    title: string;
+    eventName: string;
+    description: string;
+    visualVariant: EventTrophyVisualVariant;
+  }) => { ok: true } | { ok: false; error: string };
   onUpdateIdentity: (input: {
     username: string;
     displayName: string;
@@ -98,6 +110,9 @@ interface ProfileAccountViewProps {
         | 'simulatedIp'
         | 'friendUsernames'
         | 'profileBanner'
+        | 'profileAvatarBgUrl'
+        | 'hasBeenOfficialSupport'
+        | 'hasBeenOfficialStaff'
       >
     >,
   ) => void;
@@ -189,7 +204,8 @@ type ProfileSubTab =
   | 'colecoes'
   | 'salas'
   | 'amigos'
-  | 'seguranca';
+  | 'seguranca'
+  | 'trofeus';
 
 /**
  * Tela de Perfil do Usuário reorganizada:
@@ -203,6 +219,8 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
   playerState,
   deletedItemIds,
   catalog,
+  worldState,
+  onAwardEventTrophy,
   onUpdateIdentity,
   onUpdateProfileFields,
   onUploadProfilePhoto,
@@ -215,6 +233,7 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
 }) => {
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarBgInputRef = useRef<HTMLInputElement | null>(null);
 
   const unifiedAccountName =
     cleanCharacterName(account.displayName || account.username) || account.username;
@@ -223,11 +242,12 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
   const [identityError, setIdentityError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [avatarBgError, setAvatarBgError] = useState<string | null>(null);
   const [bannerModalOpen, setBannerModalOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [now, setNow] = useState<Date>(() => new Date());
 
-  const { presencesByAccountId } = useGlobalState();
+  const { presencesByAccountId, marketListings } = useGlobalState();
   const [profileTab, setProfileTab] = useState<ProfileSubTab>('perfil');
   const [newFriendInput, setNewFriendInput] = useState('');
   const [friendError, setFriendError] = useState<string | null>(null);
@@ -343,6 +363,42 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
       unsubscribeSocket();
     };
   }, []);
+
+  // Registra em histórico permanente se a conta faz parte da Staff oficial ou Suporte oficial de salas
+  useEffect(() => {
+    const myNorm = normalizeUsername(account.username);
+    const isStaff = Boolean(
+      account.role === 'admin' ||
+        account.staffRoleTier ||
+        account.isPrimaryOwner,
+    );
+    const isSupport = GLOBAL_ROOMS.some((room) => {
+      const override = roomsSnapshot.officialOverrides?.[room.id];
+      const supportList = override?.supportStaff ?? room.supportStaff ?? [];
+      return supportList.some((u) => normalizeUsername(u) === myNorm);
+    });
+    const patch: Partial<
+      Pick<PlayerProgressState, 'hasBeenOfficialStaff' | 'hasBeenOfficialSupport'>
+    > = {};
+    if (isStaff && !playerState.hasBeenOfficialStaff) {
+      patch.hasBeenOfficialStaff = true;
+    }
+    if (isSupport && !playerState.hasBeenOfficialSupport) {
+      patch.hasBeenOfficialSupport = true;
+    }
+    if (patch.hasBeenOfficialStaff || patch.hasBeenOfficialSupport) {
+      onUpdateProfileFields(patch);
+    }
+  }, [
+    account.username,
+    account.role,
+    account.staffRoleTier,
+    account.isPrimaryOwner,
+    roomsSnapshot,
+    playerState.hasBeenOfficialStaff,
+    playerState.hasBeenOfficialSupport,
+    onUpdateProfileFields,
+  ]);
 
   const wallpapersById = useMemo(() => {
     const map = new Map<string, ReturnType<typeof getFullWallpaperCatalog>[number]>();
@@ -546,6 +602,32 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
       },
     });
     flashSaved('Banner restaurado para o tema animado do Atelier.');
+  };
+
+  const handleAvatarBgFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setAvatarBgError('Selecione uma imagem válida (PNG, JPG ou WebP) do computador.');
+      return;
+    }
+
+    try {
+      setAvatarBgError(null);
+      const dataUrl = await resizeImageToDataUrl(file, 1280, 900);
+      onUpdateProfileFields({ profileAvatarBgUrl: dataUrl });
+      flashSaved('Plano de fundo do personagem atualizado!');
+    } catch {
+      setAvatarBgError('Não foi possível carregar esta imagem do computador.');
+    }
+  };
+
+  const handleRemoveAvatarBg = () => {
+    setAvatarBgError(null);
+    onUpdateProfileFields({ profileAvatarBgUrl: undefined });
+    flashSaved('Plano de fundo do personagem restaurado para o padrão.');
   };
 
   const handleSelectCountry = (nextCode: string) => {
@@ -936,6 +1018,7 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
           { id: 'salas' as const, label: 'Salas', icon: DoorOpen },
           { id: 'amigos' as const, label: 'Amigos', icon: Users },
           { id: 'seguranca' as const, label: 'Privacidade & E-mail', icon: Lock },
+          { id: 'trofeus' as const, label: 'Prateleira de Troféus', icon: Trophy },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = profileTab === tab.id;
@@ -962,6 +1045,14 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Quadro Principal: Personagem da Conta em Tempo Real com Roupa e Itens Equipados */}
           <section className="lg:col-span-7 bg-white border border-[#E6E0D8] rounded-2xl p-6 space-y-5">
+            <input
+              ref={avatarBgInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleAvatarBgFileSelected}
+            />
+
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EFEAE3]">
               <div>
                 <h3 className="font-display text-2xl font-bold text-[#1C1917]">
@@ -972,15 +1063,40 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={onGoToMeDoll}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1C1917] hover:bg-[#332E2B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-rose-300" />
-                Trocar Roupa no MeDoll
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => avatarBgInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1C1917] bg-[#FAF8F5] border border-[#E6E0D8] hover:border-[#1C1917] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5 text-[#C8235D]" />
+                  Fundo do PC
+                </button>
+                {playerState.profileAvatarBgUrl && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveAvatarBg}
+                    title="Remover imagem de fundo personalizada"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-[#B91C1C] bg-white border border-rose-200 hover:bg-rose-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remover Fundo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onGoToMeDoll}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1C1917] hover:bg-[#332E2B] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-rose-300" />
+                  Trocar Roupa no MeDoll
+                </button>
+              </div>
             </div>
+
+            {avatarBgError && (
+              <p className="text-xs text-[#B91C1C] font-medium">{avatarBgError}</p>
+            )}
 
             <Avatar3DViewport
               equipped={playerState.equipped}
@@ -991,6 +1107,7 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
               showControls={true}
               heightClassName="h-[400px] sm:h-[430px]"
               backgroundHex="#F6F1EA"
+              backgroundImageUrl={playerState.profileAvatarBgUrl}
             />
 
             {/* Resumo das peças vestidas no momento */}
@@ -1115,7 +1232,7 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#C8235D] hover:bg-[#A61B4B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  Ir para Suíte
+                  Minhas Salas
                 </button>
                 <button
                   type="button"
@@ -1738,6 +1855,19 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
             </button>
           </div>
         </section>
+      )}
+
+      {/* ABA 6: PRATELEIRA DE VIDRO · TROFÉUS */}
+      {profileTab === 'trofeus' && (
+        <TrophyGlassShelf
+          account={account}
+          playerState={playerState}
+          catalog={activeCatalog}
+          marketListings={marketListings}
+          roomsSnapshot={roomsSnapshot}
+          worldState={worldState}
+          onAwardEventTrophy={onAwardEventTrophy}
+        />
       )}
 
       {/* MODAL PERSONALIZAR BANNER (aberto pelo botão lá em cima: Foto do PC, Imagens do Jogo, Temas + Movimento Suave/Dinâmico) */}

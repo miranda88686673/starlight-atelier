@@ -29,6 +29,7 @@ import {
   VipBadge,
 } from './components/StaffDirectory';
 import { StarplazaShop } from './components/StarplazaShop';
+import { MyRoomsHub } from './components/MyRoomsHub';
 import { SuiteRoom } from './components/SuiteRoom';
 import { VipCoinsStoreView } from './components/VipCoinsStoreView';
 import { VisitorProfileModal } from './components/VisitorProfileModal';
@@ -43,6 +44,8 @@ import {
   AvatarGender,
   ClothingCategory,
   ClothingItem,
+  DanceAnimationDef,
+  DanceAnimationId,
   DEFAULT_FACE_CUSTOMIZATION,
   FurnitureDef,
   GameTab,
@@ -136,6 +139,7 @@ export default function App() {
   } | null>(null);
   const [visitingSuiteProfile, setVisitingSuiteProfile] =
     useState<PublicProfileSummary | null>(null);
+  const [showPersonalRoomInHub, setShowPersonalRoomInHub] = useState(false);
   const [sentinelLockoutReason, setSentinelLockoutReason] = useState<string | null>(
     null,
   );
@@ -146,7 +150,7 @@ export default function App() {
   const navItems = useMemo<Array<{ id: GameTab; label: string }>>(
     () => [
       { id: 'perfil', label: 'Meu Perfil' },
-      { id: 'suite', label: 'Suíte' },
+      { id: 'minhas_salas', label: 'Minhas Salas' },
       { id: 'medoll', label: 'MeDoll' },
       { id: 'mercado', label: 'Mercado' },
       { id: 'starplaza', label: 'Starplaza' },
@@ -372,6 +376,41 @@ export default function App() {
         ownedWallpaperIds: [...owned, wp.id],
       };
     });
+  };
+
+  const handleBuyAnimation = (anim: DanceAnimationDef) => {
+    if (anim.isVipOnly && !accountIsVip) return;
+    setPlayerState((prev) => {
+      const owned = prev.ownedAnimationIds ?? ['anim_aceno_amigavel'];
+      if (owned.includes(anim.id) || (!isInfiniteAdmin && prev.starcoins < anim.price)) {
+        return prev;
+      }
+      soundEngine.playPurchase();
+      return {
+        ...prev,
+        starcoins: isInfiniteAdmin ? Math.max(99_999_999, prev.starcoins) : prev.starcoins - anim.price,
+        ownedAnimationIds: [...owned, anim.id],
+        activeDanceId: anim.id,
+      };
+    });
+  };
+
+  const handleToggleActiveDance = (danceId: DanceAnimationId) => {
+    setPlayerState((prev) => {
+      const owned = new Set(prev.ownedAnimationIds ?? ['anim_aceno_amigavel']);
+      if (danceId !== 'anim_aceno_amigavel' && !owned.has(danceId)) {
+        return prev;
+      }
+      soundEngine.playEquip();
+      return {
+        ...prev,
+        activeDanceId: prev.activeDanceId === danceId ? undefined : danceId,
+      };
+    });
+  };
+
+  const handleStopActiveDance = () => {
+    setPlayerState((prev) => (prev.activeDanceId ? { ...prev, activeDanceId: undefined } : prev));
   };
 
   // --- Handlers do Módulo 3: Suíte 2D ---
@@ -1244,6 +1283,9 @@ export default function App() {
         | 'simulatedIp'
         | 'friendUsernames'
         | 'profileBanner'
+        | 'profileAvatarBgUrl'
+        | 'hasBeenOfficialSupport'
+        | 'hasBeenOfficialStaff'
       >
     >,
   ) => {
@@ -1269,6 +1311,52 @@ export default function App() {
         ),
       }));
     }
+  };
+
+  const handleAwardEventTrophy = (input: {
+    targetUsername: string;
+    title: string;
+    eventName: string;
+    description: string;
+    visualVariant: 'diamond_cup' | 'crimson_stars' | 'emerald_crystal' | 'gold_crown' | 'neon_star';
+  }): { ok: true } | { ok: false; error: string } => {
+    if (!currentUser) {
+      return { ok: false, error: 'Sessão inválida.' };
+    }
+    const isStaff = Boolean(
+      currentUser.role === 'admin' ||
+        currentUser.staffRoleTier ||
+        currentUser.isPrimaryOwner,
+    );
+    if (!isStaff) {
+      return { ok: false, error: 'Apenas membros da Staff Oficial podem conceder troféus de eventos.' };
+    }
+    const targetNorm = normalizeUsername(input.targetUsername);
+    if (!targetNorm) {
+      return { ok: false, error: 'Informe o nome de usuário do jogador vencedor.' };
+    }
+    soundEngine.playPurchase();
+    const newAward = {
+      id: `ev_trophy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: input.title,
+      eventName: input.eventName,
+      description: input.description,
+      visualVariant: input.visualVariant,
+      awardedBy: currentUser.username,
+      awardedAt: Date.now(),
+    };
+    setWorldState((prev) => {
+      const existingMap = prev.awardedEventTrophies ?? {};
+      const currentList = existingMap[targetNorm] ?? [];
+      return {
+        ...prev,
+        awardedEventTrophies: {
+          ...existingMap,
+          [targetNorm]: [newAward, ...currentList],
+        },
+      };
+    });
+    return { ok: true };
   };
 
   const handleOpenPublicProfile = (
@@ -1303,11 +1391,13 @@ export default function App() {
       normalizeUsername(profile.username) === normalizeUsername(currentUser.username)
     ) {
       setVisitingSuiteProfile(null);
-      setActiveTab('suite');
+      setShowPersonalRoomInHub(true);
+      setActiveTab('minhas_salas');
       return;
     }
     setVisitingSuiteProfile(profile);
-    setActiveTab('suite');
+    setShowPersonalRoomInHub(false);
+    setActiveTab('minhas_salas');
   };
 
   const handleGoToRoomFromProfile = (roomId: RoomId) => {
@@ -1361,8 +1451,9 @@ export default function App() {
                   key={nav.id}
                   type="button"
                   onClick={() => {
-                    if (nav.id === 'suite') {
+                    if (nav.id === 'minhas_salas') {
                       setVisitingSuiteProfile(null);
+                      setShowPersonalRoomInHub(false);
                     }
                     setActiveTab(nav.id);
                   }}
@@ -1548,13 +1639,19 @@ export default function App() {
             playerState={playerState}
             deletedItemIds={worldState.deletedItemIds}
             catalog={fullClothingCatalog}
+            worldState={worldState}
+            onAwardEventTrophy={handleAwardEventTrophy}
             onUpdateIdentity={handleUpdateIdentity}
             onUpdateProfileFields={handleUpdateProfileFields}
             onUploadProfilePhoto={handleUploadProfilePhoto}
             onRemoveProfilePhoto={handleRemoveProfilePhoto}
             onChangeAvatarDisplayMode={handleChangeAvatarDisplayMode}
             onGoToMeDoll={() => setActiveTab('medoll')}
-            onGoToSuite={() => setActiveTab('suite')}
+            onGoToSuite={() => {
+              setVisitingSuiteProfile(null);
+              setShowPersonalRoomInHub(false);
+              setActiveTab('minhas_salas');
+            }}
             onGoToRoom={handleGoToRoomFromProfile}
             onGoToRoomsLobby={() => setActiveTab('salas')}
           />
@@ -1580,6 +1677,7 @@ export default function App() {
               onChangeFaceCustomization={handleUpdateFaceCustomization}
               onGoToShop={() => setActiveTab('starplaza')}
               onGoToProfile={() => setActiveTab('perfil')}
+              ownedAnimationIds={playerState.ownedAnimationIds ?? ['anim_aceno_amigavel']}
             />
           </ThreeSceneProvider>
         )}
@@ -1609,6 +1707,8 @@ export default function App() {
             ownedFurnitureIds={playerState.ownedFurnitureIds ?? []}
             ownedRoomTemplateIds={playerState.ownedRoomTemplateIds ?? []}
             ownedWallpaperIds={playerState.ownedWallpaperIds ?? []}
+            ownedAnimationIds={playerState.ownedAnimationIds ?? ['anim_aceno_amigavel']}
+            activeDanceId={playerState.activeDanceId}
             equipped={playerState.equipped}
             deletedItemIds={worldState.deletedItemIds}
             soldOutItemIds={worldState.soldOutItemIds ?? []}
@@ -1621,53 +1721,77 @@ export default function App() {
             onBuyFurniture={handleBuyFurniture}
             onBuyRoomTemplate={handleBuyRoomTemplate}
             onBuyWallpaper={handleBuyWallpaper}
+            onBuyAnimation={handleBuyAnimation}
+            onToggleActiveDance={handleToggleActiveDance}
             onEquipFromShop={handleToggleEquip}
             onGoToVipStore={() => setActiveTab('vip_loja')}
             onGoToSuite={() => {
               setVisitingSuiteProfile(null);
-              setActiveTab('suite');
+              setShowPersonalRoomInHub(true);
+              setActiveTab('minhas_salas');
             }}
             onGoToRooms={() => setActiveTab('salas')}
           />
         )}
 
-        {activeTab === 'suite' && (
-          <ThreeSceneProvider>
-            <SuiteRoom
-              username={currentUser.username}
-              suite={playerState.suite}
-              catalog={fullClothingCatalog}
-              furnitureCatalog={fullFurnitureCatalog}
+        {activeTab === 'minhas_salas' &&
+          (visitingSuiteProfile || showPersonalRoomInHub ? (
+            <ThreeSceneProvider>
+              <SuiteRoom
+                username={currentUser.username}
+                suite={playerState.suite}
+                catalog={fullClothingCatalog}
+                furnitureCatalog={fullFurnitureCatalog}
+                wallpaperCatalog={fullWallpaperCatalog}
+                ownedItemIds={playerState.ownedItemIds}
+                ownedFurnitureIds={playerState.ownedFurnitureIds ?? []}
+                ownedWallpaperIds={playerState.ownedWallpaperIds ?? []}
+                equipped={playerState.equipped}
+                skinTone={playerState.skinTone}
+                avatarGender={playerState.avatarGender}
+                faceCustomization={playerState.faceCustomization}
+                deletedItemIds={worldState.deletedItemIds}
+                isAccountVip={accountIsVip}
+                visitingProfile={visitingSuiteProfile}
+                activeDanceId={playerState.activeDanceId}
+                onExitVisit={() => {
+                  setVisitingSuiteProfile(null);
+                  setShowPersonalRoomInHub(false);
+                }}
+                onBackToHub={() => {
+                  setVisitingSuiteProfile(null);
+                  setShowPersonalRoomInHub(false);
+                }}
+                onOpenHostProfile={(profile) =>
+                  handleOpenPublicProfile(profile.username, {
+                    equipped: profile.equipped,
+                    skinTone: profile.skinTone,
+                    avatarGender: profile.avatarGender,
+                    customAvatarUrl: profile.customAvatarUrl,
+                    avatarDisplayMode: profile.avatarDisplayMode,
+                    role: profile.role,
+                  })
+                }
+                onUpdateSuite={handleUpdateSuite}
+                onToggleEquip={handleToggleEquip}
+                onChangeSkinTone={handleChangeSkinTone}
+                onClearOutfit={handleClearOutfit}
+                onGoToShop={() => setActiveTab('starplaza')}
+              />
+            </ThreeSceneProvider>
+          ) : (
+            <MyRoomsHub
+              currentUser={currentUser}
+              playerState={playerState}
+              roomCatalog={fullRoomCatalog}
               wallpaperCatalog={fullWallpaperCatalog}
-              ownedItemIds={playerState.ownedItemIds}
-              ownedFurnitureIds={playerState.ownedFurnitureIds ?? []}
-              ownedWallpaperIds={playerState.ownedWallpaperIds ?? []}
-              equipped={playerState.equipped}
-              skinTone={playerState.skinTone}
-              avatarGender={playerState.avatarGender}
-              faceCustomization={playerState.faceCustomization}
-              deletedItemIds={worldState.deletedItemIds}
               isAccountVip={accountIsVip}
-              visitingProfile={visitingSuiteProfile}
-              onExitVisit={() => setVisitingSuiteProfile(null)}
-              onOpenHostProfile={(profile) =>
-                handleOpenPublicProfile(profile.username, {
-                  equipped: profile.equipped,
-                  skinTone: profile.skinTone,
-                  avatarGender: profile.avatarGender,
-                  customAvatarUrl: profile.customAvatarUrl,
-                  avatarDisplayMode: profile.avatarDisplayMode,
-                  role: profile.role,
-                })
-              }
-              onUpdateSuite={handleUpdateSuite}
-              onToggleEquip={handleToggleEquip}
-              onChangeSkinTone={handleChangeSkinTone}
-              onClearOutfit={handleClearOutfit}
+              onOpenPersonalRoom={() => setShowPersonalRoomInHub(true)}
+              onEnterRoom={handleGoToRoomFromProfile}
               onGoToShop={() => setActiveTab('starplaza')}
+              onGoToRoomsLobby={() => setActiveTab('salas')}
             />
-          </ThreeSceneProvider>
-        )}
+          ))}
 
         {activeTab === 'salas' && (
           <RoomView
@@ -1686,6 +1810,8 @@ export default function App() {
             clothingCatalog={fullClothingCatalog}
             furnitureCatalog={fullFurnitureCatalog}
             onToggleEquip={handleToggleEquip}
+            onToggleActiveDance={handleToggleActiveDance}
+            onStopActiveDance={handleStopActiveDance}
             onGoToShop={() => setActiveTab('starplaza')}
             onStaffNotice={handleUpdateNotice}
             onUpdateServerNotice={handleUpdateServerNotice}

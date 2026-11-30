@@ -1,6 +1,6 @@
 {
-  "version": 31,
-  "updatedAt": 1795101819561,
+  "version": 42,
+  "updatedAt": 1796075079005,
   "accounts": [
     {
       "id": "acc_admin_owner",
@@ -95,8 +95,13 @@
       "legendary_coroa_2024": 1794917952332,
       "legendary_coroa_2025": 1794917952332,
       "legendary_coroa_2026": 1794917952332,
+      "legendary_tapa_olho": 1796075061044,
       "legendary_dragaozinho": 1795100515927,
-      "legendary_tigre_branco": 1795100515927
+      "legendary_tigre_branco": 1795100515927,
+      "legendary_asas_anjo_negras": 1796075061044,
+      "legendary_coroa_negra_diamantes": 1796075061044,
+      "legendary_cetro_cristal_raios": 1796075061044,
+      "legendary_relogio_ouro_preto": 1796075061044
     },
     "customClothingCatalog": [],
     "customFurnitureCatalog": [
@@ -208,6 +213,9 @@
       "ownedWallpaperIds": [
         "wp_boiserie_marfim"
       ],
+      "ownedAnimationIds": [
+        "anim_aceno_amigavel"
+      ],
       "equipped": {},
       "skinTone": "porcelana",
       "avatarGender": "feminino",
@@ -304,6 +312,9 @@
       "ownedWallpaperIds": [
         "wp_boiserie_marfim"
       ],
+      "ownedAnimationIds": [
+        "anim_aceno_amigavel"
+      ],
       "equipped": {},
       "skinTone": "porcelana",
       "avatarGender": "feminino",
@@ -380,14 +391,18 @@
       "catalogSchemaVersion": 4,
       "level": 874,
       "xp": 35,
-      "starcoins": 2005,
+      "starcoins": 99999999,
       "ownedItemIds": [
         "am_m_028",
         "am_m_089",
         "am_m_094",
         "am_m_006",
         "am_m_013",
-        "legendary_coroa_2023"
+        "legendary_coroa_2023",
+        "legendary_tapa_olho",
+        "legendary_coroa_negra_diamantes",
+        "legendary_cetro_cristal_raios",
+        "legendary_relogio_ouro_preto"
       ],
       "ownedFurnitureIds": [
         "furn_tapete_persa",
@@ -407,12 +422,21 @@
       "ownedWallpaperIds": [
         "wp_boiserie_marfim"
       ],
+      "ownedAnimationIds": [
+        "anim_aceno_amigavel"
+      ],
       "equipped": {
         "cabelo": "am_m_006",
         "blusas": "am_m_013",
         "calcas": "am_m_089",
         "sapatos": "am_m_028",
-        "acessorios": "legendary_coroa_2023"
+        "acessorios": "legendary_relogio_ouro_preto",
+        "acessoriosSlots": {
+          "head": "legendary_coroa_negra_diamantes",
+          "face": "legendary_tapa_olho",
+          "hand": "legendary_cetro_cristal_raios",
+          "arm": "legendary_relogio_ouro_preto"
+        }
       },
       "skinTone": "mel",
       "avatarGender": "masculino",
@@ -571,19 +595,20 @@
   ],
   "roomsSnapshot": {
     "presences": {
-      "cli_1795066886585_3oz41": {
-        "clientId": "cli_1795066886585_3oz41",
+      "cli_1796040548244_icwh7": {
+        "clientId": "cli_1796040548244_icwh7",
         "username": "Vitor",
         "role": "admin",
         "staffRoleTier": "admin",
         "officialRoleLabel": "Administrador Geral",
         "level": 874,
         "isVip": true,
-        "roomId": "room_1795068005476_tn4",
-        "x": 48,
-        "y": 50,
+        "roomId": "lounge_party",
+        "x": 62.1,
+        "y": 93.6,
         "facing": "right",
         "isSeated": false,
+        "moveMode": "idle",
         "equipped": {
           "cabelo": "am_m_006",
           "blusas": "am_m_013",
@@ -616,7 +641,7 @@
         },
         "customAvatarUrl": "data:image/jpeg;base64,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",
         "avatarDisplayMode": "photo",
-        "lastSeen": 1795101499262,
+        "lastSeen": 1796075069401,
         "isBot": false
       }
     },
@@ -798,6 +823,16 @@
           "text": "Sala \"Sala de Informação e ajuda\" criada por Vitor.",
           "createdAt": 1795101472029
         }
+      ],
+      "room_1796041378603_29w": [
+        {
+          "id": "msg_created_1796074750742",
+          "roomId": "room_1796041378603_29w",
+          "senderUsername": "Sistema",
+          "senderRole": "system",
+          "text": "Sala \"My campo\" criada por Vitor.",
+          "createdAt": 1796074750742
+        }
       ]
     },
     "customRooms": [
@@ -813,6 +848,18 @@
         "serverRegion": "BR",
         "creatorUsername": "Vitor",
         "roomNotice": "Bem Vindo",
+        "isCustom": true
+      },
+      {
+        "id": "room_1796041378603_29w",
+        "name": "My campo",
+        "subtitle": "Ambiente exclusivo criado por Vitor",
+        "backdropTheme": "floresta_piquenique",
+        "walkMinY": 2,
+        "walkMaxY": 98,
+        "visibility": "public",
+        "serverRegion": "BR",
+        "creatorUsername": "Vitor",
         "isCustom": true
       }
     ],
@@ -1280,8 +1327,8 @@
       "username": "Vitor",
       "displayName": "Vitor",
       "status": "away",
-      "lastInteractionAt": 1795068501356,
-      "lastHeartbeatAt": 1795102054109,
+      "lastInteractionAt": 1796041693010,
+      "lastHeartbeatAt": 1796075065149,
       "socketConnected": true
     }
   },
@@ -1299,14 +1346,14 @@
       "roomName": "Lounge Party (BR)",
       "serverRegion": "BR",
       "status": "Estável",
-      "activePlayers": 0,
-      "activeClients": 0,
-      "latencyMs": 30,
+      "activePlayers": 1,
+      "activeClients": 1,
+      "latencyMs": 29,
       "packetDrops": 0,
       "packetDropRate": 0,
       "wsErrorsPerMin": 0,
       "simulatedSpike": false,
-      "lastCheckedAt": 1795102052921
+      "lastCheckedAt": 1796075076127
     },
     "lounge_party_es": {
       "roomId": "lounge_party_es",
@@ -1320,7 +1367,7 @@
       "packetDropRate": 0,
       "wsErrorsPerMin": 0,
       "simulatedSpike": false,
-      "lastCheckedAt": 1795102052921
+      "lastCheckedAt": 1796075076127
     },
     "lounge_party_en": {
       "roomId": "lounge_party_en",
@@ -1334,7 +1381,7 @@
       "packetDropRate": 0,
       "wsErrorsPerMin": 0,
       "simulatedSpike": false,
-      "lastCheckedAt": 1795102052921
+      "lastCheckedAt": 1796075076127
     },
     "room_1795068005476_tn4": {
       "roomId": "room_1795068005476_tn4",
@@ -1348,7 +1395,21 @@
       "packetDropRate": 0,
       "wsErrorsPerMin": 0,
       "simulatedSpike": false,
-      "lastCheckedAt": 1795102052921
+      "lastCheckedAt": 1796075076127
+    },
+    "room_1796041378603_29w": {
+      "roomId": "room_1796041378603_29w",
+      "roomName": "My campo",
+      "serverRegion": "BR",
+      "status": "Estável",
+      "activePlayers": 0,
+      "activeClients": 0,
+      "latencyMs": 30,
+      "packetDrops": 0,
+      "packetDropRate": 0,
+      "wsErrorsPerMin": 0,
+      "simulatedSpike": false,
+      "lastCheckedAt": 1796075076127
     }
   },
   "password_reset_tokens": []

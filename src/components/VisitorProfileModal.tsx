@@ -678,7 +678,7 @@ export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#C8235D] hover:bg-[#A61B4B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ml-auto"
               >
                 <Home className="w-3.5 h-3.5" />
-                {isSelf ? 'Ir para Minha Suíte' : 'Visitar Suíte'}
+                {isSelf ? 'Ir para Minha Sala' : 'Visitar Sala'}
               </button>
             </div>
           </div>

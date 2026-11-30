@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Armchair,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Ban,
   Briefcase,
   Check,
@@ -18,11 +22,13 @@ import {
   Music,
   Move,
   Palette,
+  Play,
   Plus,
   RotateCw,
   ShieldCheck,
   Shirt,
   Sparkles,
+  Square,
   Trash2,
   UserCog,
   UserMinus,
@@ -30,6 +36,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   FURNITURE_CATALOG,
@@ -38,11 +45,16 @@ import {
   LOUNGE_PARTY_NATAL_PROPS,
   LOUNGE_PARTY_PROPS,
 } from '../data/catalog';
+import { DANCE_ANIMATIONS_CATALOG, getDanceAnimationById } from '../data/animationsCatalog';
 import {
+  isMusicFurnitureDef,
+  isMusicRoomProp,
   AvatarDisplayMode,
   AvatarGender,
+  AvatarMoveMode,
   ClothingCategory,
   ClothingItem,
+  DanceAnimationId,
   EquippedOutfit,
   FurnitureDef,
   MockUser,
@@ -182,6 +194,8 @@ interface RoomViewProps {
   clothingCatalog?: ClothingItem[];
   furnitureCatalog?: FurnitureDef[];
   onToggleEquip?: (item: ClothingItem) => void;
+  onToggleActiveDance?: (danceId: DanceAnimationId) => void;
+  onStopActiveDance?: () => void;
   onOpenPublicProfile: (
     username: string,
     fallbackAppearance?: PublicProfileFallback,
@@ -325,6 +339,8 @@ export const RoomView: React.FC<RoomViewProps> = ({
   clothingCatalog,
   furnitureCatalog,
   onToggleEquip,
+  onToggleActiveDance,
+  onStopActiveDance,
   onGoToShop,
   onStaffNotice,
   onUpdateServerNotice,
@@ -375,9 +391,10 @@ export const RoomView: React.FC<RoomViewProps> = ({
       const found = availableRooms.find((r) => r.id === savedId);
       if (found) {
         const isCreator =
-          Boolean(found.creatorUsername) &&
-          normalizeUsername(found.creatorUsername ?? '') ===
-            normalizeUsername(currentUser.username);
+          (Boolean(found.creatorUsername) &&
+            normalizeUsername(found.creatorUsername ?? '') ===
+              normalizeUsername(currentUser.username)) ||
+          found.ownerId === currentUser.id;
         if (found.visibility !== 'private' || isCreator || isPrimaryAdmin) {
           return found;
         }
@@ -422,12 +439,26 @@ export const RoomView: React.FC<RoomViewProps> = ({
     facing: 'right',
   }));
   const [isMyWalking, setIsMyWalking] = useState(false);
+  const [isMySprinting, setIsMySprinting] = useState(false);
+  const [sprintToggleMode, setSprintToggleMode] = useState(false);
+  const [myLastJumpAt, setMyLastJumpAt] = useState(0);
   const [isMySeated, setIsMySeated] = useState(false);
+  const isMyWalkingRef = useRef(isMyWalking);
+  isMyWalkingRef.current = isMyWalking;
+  const isMySprintingRef = useRef(isMySprinting);
+  isMySprintingRef.current = isMySprinting;
+  const sprintToggleRef = useRef(sprintToggleMode);
+  sprintToggleRef.current = sprintToggleMode;
+  const myLastJumpAtRef = useRef(myLastJumpAt);
+  myLastJumpAtRef.current = myLastJumpAt;
   const isMySeatedRef = useRef(isMySeated);
   isMySeatedRef.current = isMySeated;
   const myPosRef = useRef(myPos);
   myPosRef.current = myPos;
   const walkRafRef = useRef<number | null>(null);
+  const keysPressedRef = useRef<Set<string>>(new Set());
+  const virtualDirRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const keyWalkRafRef = useRef<number | null>(null);
   const lastBroadcastPosAtRef = useRef<number>(0);
 
   const [clickMarker, setClickMarker] = useState<{ x: number; y: number } | null>(null);
@@ -491,9 +522,19 @@ export const RoomView: React.FC<RoomViewProps> = ({
   const [officialSupportInput, setOfficialSupportInput] = useState('');
   const [officialSupportScope, setOfficialSupportScope] = useState<'current' | 'all'>('current');
 
-  // Estado da Barra Inferior (Dock): Roupas e Móveis Adquiridos
+  // Estado da Barra Inferior (Dock): Roupas, Móveis e Animações Adquiridas
   const [showWardrobeDrawer, setShowWardrobeDrawer] = useState(false);
   const [showFurnitureDrawer, setShowFurnitureDrawer] = useState(false);
+  const [showDanceDrawer, setShowDanceDrawer] = useState(false);
+  const [localActiveDanceId, setLocalActiveDanceId] = useState<DanceAnimationId | undefined>(
+    playerState.activeDanceId,
+  );
+  useEffect(() => {
+    setLocalActiveDanceId(playerState.activeDanceId);
+  }, [playerState.activeDanceId]);
+  const activeDanceId = onToggleActiveDance ? playerState.activeDanceId : localActiveDanceId;
+  const activeDanceIdRef = useRef<DanceAnimationId | undefined>(activeDanceId);
+  activeDanceIdRef.current = activeDanceId;
   const [wardrobeCategoryFilter, setWardrobeCategoryFilter] =
     useState<'todos' | ClothingCategory>('todos');
   const [furnitureCategoryFilter, setFurnitureCategoryFilter] =
@@ -533,6 +574,32 @@ export const RoomView: React.FC<RoomViewProps> = ({
     if (furnitureCategoryFilter === 'todos') return ownedFurniture;
     return ownedFurniture.filter((f) => f.category === furnitureCategoryFilter);
   }, [ownedFurniture, furnitureCategoryFilter]);
+
+  const ownedDances = useMemo(() => {
+    const ownedSet = new Set(playerState.ownedAnimationIds ?? ['anim_aceno_amigavel']);
+    return DANCE_ANIMATIONS_CATALOG.filter((a) => a.starter || ownedSet.has(a.id));
+  }, [playerState.ownedAnimationIds]);
+
+  const handleToggleDanceLocalOrGlobal = (danceId: DanceAnimationId) => {
+    soundEngine.playEquip();
+    setIsMySeated(false);
+    if (onToggleActiveDance) {
+      onToggleActiveDance(danceId);
+    } else {
+      setLocalActiveDanceId((prev) => (prev === danceId ? undefined : danceId));
+    }
+  };
+
+  const handleClearDance = () => {
+    if (!activeDanceIdRef.current) return;
+    if (onStopActiveDance) {
+      onStopActiveDance();
+    } else if (onToggleActiveDance && activeDanceIdRef.current) {
+      onToggleActiveDance(activeDanceIdRef.current);
+    } else {
+      setLocalActiveDanceId(undefined);
+    }
+  };
 
   const resolvedRoomCatalog = useMemo(
     () => roomCatalog ?? getFullRoomCatalog(),
@@ -725,6 +792,19 @@ export const RoomView: React.FC<RoomViewProps> = ({
       (user.staffRoleTier ? DEFAULT_STAFF_ROLE_TITLES[user.staffRoleTier as keyof typeof DEFAULT_STAFF_ROLE_TITLES] : undefined) ||
       (user.role === 'admin' ? 'Administrador Geral' : undefined);
 
+    const isJumpActive = Date.now() - myLastJumpAtRef.current < 560;
+    const computedMoveMode: AvatarMoveMode = isJumpActive
+      ? 'jump'
+      : isMySeatedRef.current
+        ? 'sit'
+        : isMyWalkingRef.current
+          ? isMySprintingRef.current
+            ? 'run'
+            : 'walk'
+          : activeDanceIdRef.current
+            ? 'dance'
+            : 'idle';
+
     return {
       clientId,
       username: user.username,
@@ -738,6 +818,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
       y: pos.y,
       facing: pos.facing,
       isSeated: isMySeatedRef.current,
+      moveMode: computedMoveMode,
+      activeDanceId: activeDanceIdRef.current,
+      lastJumpAt: myLastJumpAtRef.current || undefined,
       equipped: pState.equipped,
       skinTone: pState.skinTone,
       avatarGender: pState.avatarGender,
@@ -959,6 +1042,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
     myPos.y,
     myPos.facing,
     isMyWalking,
+    isMySprinting,
+    myLastJumpAt,
+    activeDanceId,
     isMySeated,
     playerState.equipped,
     playerState.skinTone,
@@ -996,35 +1082,134 @@ export const RoomView: React.FC<RoomViewProps> = ({
     return { x, y };
   };
 
-  // Movimentação por teclado (Setas ou WASD)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  const triggerJump = () => {
+    const now = Date.now();
+    if (now - myLastJumpAtRef.current < 520) return;
+    setIsMySeated(false);
+    setMyLastJumpAt(now);
+    soundEngine.playEquip();
+  };
 
-      let dx = 0;
-      let dy = 0;
-      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') dx = -4;
-      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') dx = 4;
-      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') dy = -3;
-      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') dy = 3;
+  const ensureContinuousMoveLoop = () => {
+    if (keyWalkRafRef.current !== null) return;
+    let lastTime = performance.now();
 
-      if (dx === 0 && dy === 0) return;
-      e.preventDefault();
+    const stepLoop = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const keys = keysPressedRef.current;
+      let vx = virtualDirRef.current.x;
+      let vy = virtualDirRef.current.y;
+      if (keys.has('arrowleft') || keys.has('a')) vx -= 1;
+      if (keys.has('arrowright') || keys.has('d')) vx += 1;
+      if (keys.has('arrowup') || keys.has('w')) vy -= 1;
+      if (keys.has('arrowdown') || keys.has('s')) vy += 1;
+
+      const mag = Math.hypot(vx, vy);
+      if (mag < 0.01) {
+        keyWalkRafRef.current = null;
+        if (walkRafRef.current === null) {
+          setIsMyWalking(false);
+          setIsMySprinting(false);
+        }
+        return;
+      }
+
+      cancelWalkAnimation();
+      const sprinting = keys.has('shift') || sprintToggleRef.current;
+      const speed = sprinting ? 41 : 23;
+      const nx = vx / mag;
+      const ny = vy / mag;
+
       setIsMySeated(false);
+      setIsMyWalking(true);
+      setIsMySprinting(sprinting);
+      if (activeDanceIdRef.current) {
+        handleClearDance();
+      }
 
       setMyPos((prev) => {
-        const safe = resolveWalkablePoint(prev.x + dx, prev.y + dy);
+        const safe = resolveWalkablePoint(
+          prev.x + nx * speed * dt,
+          prev.y + ny * speed * 0.72 * dt,
+        );
         return {
           x: safe.x,
           y: safe.y,
-          facing: dx < 0 ? 'left' : dx > 0 ? 'right' : prev.facing,
+          facing: nx < -0.15 ? 'left' : nx > 0.15 ? 'right' : prev.facing,
         };
       });
+
+      keyWalkRafRef.current = window.requestAnimationFrame(stepLoop);
+    };
+
+    keyWalkRafRef.current = window.requestAnimationFrame(stepLoop);
+  };
+
+  // Sistema Ultra de Movimentação por Teclado (WASD / Setas contínuo + Shift Correr + Espaço Pular)
+  useEffect(() => {
+    const isTypingTarget = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      const k = e.key.toLowerCase();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        triggerJump();
+        return;
+      }
+      if (k === 'shift') {
+        keysPressedRef.current.add('shift');
+        return;
+      }
+      if (
+        k === 'arrowleft' ||
+        k === 'arrowright' ||
+        k === 'arrowup' ||
+        k === 'arrowdown' ||
+        k === 'w' ||
+        k === 'a' ||
+        k === 's' ||
+        k === 'd'
+      ) {
+        e.preventDefault();
+        keysPressedRef.current.add(k);
+        ensureContinuousMoveLoop();
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      keysPressedRef.current.delete(k);
+      if (k === 'shift') {
+        keysPressedRef.current.delete('shift');
+      }
+    };
+
+    const clearKeys = () => {
+      keysPressedRef.current.clear();
+      virtualDirRef.current = { x: 0, y: 0 };
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', clearKeys);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', clearKeys);
+      if (keyWalkRafRef.current !== null) {
+        window.cancelAnimationFrame(keyWalkRafRef.current);
+        keyWalkRafRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRoom.walkMinY, activeRoom.walkMaxY, activeRoom.interactiveProps]);
 
   const avatarsInRoom = useMemo(() => {
@@ -1559,9 +1744,10 @@ export const RoomView: React.FC<RoomViewProps> = ({
     if (!canEditCurrentRoomProps) return;
     const newId = `prop_${furniture.id}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
+    const isMusic = isMusicFurnitureDef(furniture);
     let kind: 'sofa' | 'table' | 'chair' | 'decor' = 'decor';
     const n = furniture.name.toLowerCase();
-    if (furniture.category === 'Assentos') {
+    if (!isMusic && furniture.category === 'Assentos') {
       kind = (n.includes('sofá') || n.includes('sofa') || n.includes('banco') || n.includes('poltrona')) ? 'sofa' : 'chair';
     } else if (furniture.category === 'Superfícies') {
       kind = 'table';
@@ -1574,6 +1760,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
       id: newId,
       kind,
       label: furniture.name,
+      furnitureId: furniture.id,
+      templateId: furniture.templateId,
+      isMusicPlayer: isMusic,
       x: spawnX,
       y: spawnY,
       rotationY: 0,
@@ -1648,14 +1837,14 @@ export const RoomView: React.FC<RoomViewProps> = ({
 
   useEffect(() => {
     if (hasExitedRoom || !firebaseUser || !activeRoomId) return;
-    const unsub = subscribeRoomDjStateFromFirestore(activeRoomId, (firestoreTrack) => {
+    const unsub = subscribeRoomDjStateFromFirestore(activeRoomId, (firestoreTrack, meta) => {
       if (firestoreTrack) {
         const localTrack = snapshot.djTracksByRoom?.[activeRoomId];
         if (!localTrack || localTrack.videoId !== firestoreTrack.videoId || Math.abs(localTrack.startedAt - firestoreTrack.startedAt) > 4000) {
           const nextSnap = setRoomDjTrack(activeRoomId, firestoreTrack, channelRef.current);
           setSnapshot(nextSnap);
         }
-      } else {
+      } else if (meta?.docExists) {
         const localTrack = snapshot.djTracksByRoom?.[activeRoomId];
         if (localTrack) {
           const nextSnap = clearRoomDjTrack(activeRoomId, channelRef.current);
@@ -1944,6 +2133,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
     rawTargetX: number,
     rawTargetY: number,
     sitOnArrival: boolean,
+    forceSprint = false,
   ) => {
     const { x: targetX, y: targetY } = resolveWalkablePoint(
       rawTargetX,
@@ -1968,6 +2158,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
 
     cancelWalkAnimation();
     setIsMySeated(false);
+    if (activeDanceIdRef.current) {
+      handleClearDance();
+    }
 
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -1976,12 +2169,17 @@ export const RoomView: React.FC<RoomViewProps> = ({
     if (dist < 0.8 || prefersReducedMotion) {
       setMyPos({ x: targetX, y: targetY, facing: nextFacing });
       setIsMySeated(sitOnArrival);
+      setIsMySprinting(false);
       return;
     }
 
-    const durationMs = Math.max(240, Math.min(1850, dist * 26));
+    const useSprint = forceSprint || sprintToggleRef.current;
+    const durationMs = useSprint
+      ? Math.max(160, Math.min(1150, dist * 14))
+      : Math.max(240, Math.min(1850, dist * 25));
     const startTime = performance.now();
     setIsMyWalking(true);
+    setIsMySprinting(useSprint);
 
     const step = (now: number) => {
       const elapsed = now - startTime;
@@ -1998,6 +2196,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
         walkRafRef.current = null;
         setMyPos({ x: targetX, y: targetY, facing: nextFacing });
         setIsMyWalking(false);
+        setIsMySprinting(false);
         setIsMySeated(sitOnArrival);
       }
     };
@@ -2010,12 +2209,17 @@ export const RoomView: React.FC<RoomViewProps> = ({
     const rect = stageRef.current.getBoundingClientRect();
     const clickX = ((e.clientX - rect.left) / rect.width) * 100;
     const clickY = ((e.clientY - rect.top) / rect.height) * 100;
-    walkAvatarToTarget(clickX, clickY, false);
+    walkAvatarToTarget(clickX, clickY, false, e.detail >= 2 || e.shiftKey);
   };
 
   const handlePropClick = (prop: RoomInteractiveProp, e: React.MouseEvent) => {
     e.stopPropagation();
     soundEngine.playEquip();
+    if (isMusicRoomProp(prop)) {
+      walkAvatarToTarget(prop.x, prop.y + (prop.collisionRadius ?? 6.5) + 1.5, false);
+      setShowDjModal(true);
+      return;
+    }
     if (prop.kind === 'chair' || prop.kind === 'sofa') {
       walkAvatarToTarget(prop.seatX ?? prop.x, prop.seatY ?? prop.y, true);
     } else {
@@ -3275,14 +3479,19 @@ export const RoomView: React.FC<RoomViewProps> = ({
                 onPropRotated={handlePropRotated}
                 onPropDeleted={handlePropDeleted}
                 onProjectDjScreen={applyProjectedDjScreen}
-                onWalkTo={(xPct, yPct) => {
+                onWalkTo={(xPct, yPct, _facing, isSprint) => {
                   setIsMySeated(false);
-                  walkAvatarToTarget(xPct, yPct, false);
+                  walkAvatarToTarget(xPct, yPct, false, Boolean(isSprint));
                 }}
                 onClickProp={(prop) => {
                   soundEngine.playEquip();
                   if (canEditCurrentRoomProps) {
                     setSelectedPropId(prop.id);
+                  }
+                  if (isMusicRoomProp(prop)) {
+                    walkAvatarToTarget(prop.x, prop.y + (prop.collisionRadius ?? 6.5) + 1.5, false);
+                    setShowDjModal(true);
+                    return;
                   }
                   if (prop.kind === 'chair' || prop.kind === 'sofa') {
                     walkAvatarToTarget(prop.seatX ?? prop.x, prop.seatY ?? prop.y, true);
@@ -3329,6 +3538,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
               {/* Objetos Interativos 2D (Cadeiras/Sofás clicáveis para sentar + Mesas com colisão) */}
               {(activeRoom.interactiveProps ?? []).map((prop) => {
                 const isSeat = prop.kind === 'chair' || prop.kind === 'sofa';
+                const isMusic = isMusicRoomProp(prop);
                 return (
                   <button
                     key={prop.id}
@@ -3340,15 +3550,27 @@ export const RoomView: React.FC<RoomViewProps> = ({
                       zIndex: Math.round(prop.y) - 1,
                     }}
                     title={
-                      isSeat
-                        ? `${prop.label} — Clique para sentar`
-                        : `${prop.label} — Mesa sólida`
+                      isMusic
+                        ? `${prop.label} — Clique para tocar música do YouTube`
+                        : isSeat
+                          ? `${prop.label} — Clique para sentar`
+                          : `${prop.label} — Mesa sólida`
                     }
                     className={`absolute -translate-x-1/2 -translate-y-1/2 group select-none ${
-                      isSeat ? 'cursor-pointer' : 'cursor-default'
+                      isSeat || isMusic ? 'cursor-pointer' : 'cursor-default'
                     }`}
                   >
-                    {prop.kind === 'sofa' && (
+                    {isMusic && (
+                      <svg viewBox="0 0 84 62" className="w-16 sm:w-20 h-12 sm:h-14 drop-shadow-md transition-transform group-hover:scale-105">
+                        <ellipse cx="42" cy="57" rx="34" ry="4" fill="#000" fillOpacity="0.26" />
+                        <rect x="10" y="16" width="64" height="36" rx="6" fill={prop.primaryColor || '#1E1B2E'} stroke={prop.accentColor || '#EC4899'} strokeWidth="2" />
+                        <rect x="14" y="20" width="56" height="6" rx="2" fill={prop.accentColor || '#EC4899'} fillOpacity="0.85" />
+                        <circle cx="28" cy="39" r="8" fill="#0F172A" stroke="#F8FAFC" strokeWidth="1.5" />
+                        <circle cx="56" cy="39" r="8" fill="#0F172A" stroke="#F8FAFC" strokeWidth="1.5" />
+                        <rect x="38" y="33" width="8" height="12" rx="1.5" fill={prop.accentColor || '#EC4899'} />
+                      </svg>
+                    )}
+                    {!isMusic && prop.kind === 'sofa' && (
                       <svg viewBox="0 0 88 46" className="w-16 sm:w-20 h-9 sm:h-11 drop-shadow-md transition-transform group-hover:scale-105">
                         <ellipse cx="44" cy="41" rx="38" ry="4" fill="#000" fillOpacity="0.22" />
                         <rect x="8" y="8" width="72" height="20" rx="6" fill="#9E1646" stroke="#D4A853" strokeWidth="1.2" />
@@ -3357,7 +3579,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
                         <rect x="74" y="14" width="9" height="22" rx="4" fill="#7D1036" />
                       </svg>
                     )}
-                    {prop.kind === 'chair' && (
+                    {!isMusic && prop.kind === 'chair' && (
                       <svg viewBox="0 0 48 48" className="w-9 sm:w-11 h-9 sm:h-11 drop-shadow-md transition-transform group-hover:scale-105">
                         <ellipse cx="24" cy="43" rx="16" ry="3.5" fill="#000" fillOpacity="0.22" />
                         <rect x="11" y="10" width="26" height="16" rx="5" fill="#1C1917" stroke="#D4A853" strokeWidth="1.2" />
@@ -3366,7 +3588,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
                         <line x1="33" y1="33" x2="34" y2="42" stroke="#D4A853" strokeWidth="2.2" />
                       </svg>
                     )}
-                    {prop.kind === 'table' && (
+                    {!isMusic && prop.kind === 'table' && (
                       <svg viewBox="0 0 72 48" className="w-14 sm:w-16 h-9 sm:h-11 drop-shadow-md">
                         <ellipse cx="36" cy="43" rx="22" ry="4" fill="#000" fillOpacity="0.24" />
                         <rect x="33" y="20" width="6" height="21" rx="2" fill="#B68A3E" />
@@ -3955,16 +4177,91 @@ export const RoomView: React.FC<RoomViewProps> = ({
               </div>
             )}
 
-            {/* Dock Fixo Inferior com Ícones de Roupa e Cadeira */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#1C1917] text-white border border-[#332E2B] shadow-lg">
-              <div className="flex items-center gap-2">
+            {/* Gaveta de Animações & Danças Adquiridas */}
+            {showDanceDrawer && (
+              <div className="mb-3 p-4 rounded-xl bg-white border border-[#E6E0D8] shadow-xl">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFEAE3]">
+                  <div className="flex items-center gap-2">
+                    <Music className="w-4 h-4 text-[#C8235D]" />
+                    <h4 className="text-xs font-bold text-[#1C1917]">
+                      Minhas Animações &amp; Danças ({ownedDances.length} desbloqueadas)
+                    </h4>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {onGoToShop && (
+                      <button
+                        type="button"
+                        onClick={onGoToShop}
+                        className="px-2.5 py-1 rounded-lg bg-[#FDF2F5] text-[#C8235D] border border-[#F4C4D5] text-[11px] font-bold hover:bg-[#FCE8EF] cursor-pointer"
+                      >
+                        Comprar Danças na Starplaza
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowDanceDrawer(false)}
+                      className="p-1 text-[#78716C] hover:text-[#1C1917] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-56 overflow-y-auto pt-3 pr-1">
+                  {ownedDances.map((dance) => {
+                    const isDancingThis = activeDanceId === dance.id;
+                    return (
+                      <button
+                        key={dance.id}
+                        type="button"
+                        onClick={() => handleToggleDanceLocalOrGlobal(dance.id)}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                          isDancingThis
+                            ? 'border-[#C8235D] bg-[#FDF2F5] ring-1 ring-[#C8235D]/35'
+                            : 'border-[#E6E0D8] bg-[#FAF8F5] hover:border-[#C7BEB2] hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className="w-6 h-6 rounded-md flex items-center justify-center text-white shrink-0"
+                            style={{ backgroundColor: dance.accentColor }}
+                          >
+                            {isDancingThis ? (
+                              <Square className="w-3 h-3" />
+                            ) : (
+                              <Play className="w-3 h-3" />
+                            )}
+                          </span>
+                          <span className="text-[9px] font-mono-num px-1.5 py-0.5 rounded bg-white border border-[#E6E0D8] text-[#44403C]">
+                            {dance.bpm} BPM
+                          </span>
+                        </div>
+                        <div>
+                          <p className="text-[11px] font-bold text-[#1C1917] line-clamp-1">
+                            {dance.name}
+                          </p>
+                          <p className="text-[9px] text-[#78716C]">
+                            {isDancingThis ? 'Dançando agora · Clique p/ parar' : dance.category}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Dock Fixo Inferior com Roupas, Móveis, Danças e Controle Ultra de Movimentação */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#1C1917] text-white border border-[#332E2B] shadow-lg">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setShowWardrobeDrawer((prev) => !prev);
                     setShowFurnitureDrawer(false);
+                    setShowDanceDrawer(false);
                   }}
-                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     showWardrobeDrawer
                       ? 'bg-[#C8235D] text-white shadow-md'
                       : 'bg-white/10 hover:bg-white/20 text-white'
@@ -3980,8 +4277,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
                   onClick={() => {
                     setShowFurnitureDrawer((prev) => !prev);
                     setShowWardrobeDrawer(false);
+                    setShowDanceDrawer(false);
                   }}
-                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     showFurnitureDrawer
                       ? 'bg-[#F59E0B] text-[#1C1917] shadow-md'
                       : 'bg-white/10 hover:bg-white/20 text-white'
@@ -3991,17 +4289,109 @@ export const RoomView: React.FC<RoomViewProps> = ({
                   <Armchair className="w-4 h-4" />
                   <span>Móveis ({ownedFurniture.length})</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDanceDrawer((prev) => !prev);
+                    setShowWardrobeDrawer(false);
+                    setShowFurnitureDrawer(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    showDanceDrawer || activeDanceId
+                      ? 'bg-[#EC4899] text-white shadow-md'
+                      : 'bg-white/10 hover:bg-white/20 text-white'
+                  }`}
+                  title="Escolher coreografia de dança adquirida na Starplaza"
+                >
+                  <Music className="w-4 h-4" />
+                  <span>
+                    {activeDanceId
+                      ? `Dançando: ${getDanceAnimationById(activeDanceId)?.badgeLabel ?? 'Ativo'}`
+                      : `Dançar (${ownedDances.length})`}
+                  </span>
+                </button>
+
+                {activeDanceId && (
+                  <button
+                    type="button"
+                    onClick={handleClearDance}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/15 hover:bg-white/25 text-amber-200 cursor-pointer whitespace-nowrap"
+                    title="Parar dança atual"
+                  >
+                    <Square className="w-3 h-3" />
+                    Parar
+                  </button>
+                )}
               </div>
 
-              <div className="text-[11px] text-stone-300 flex items-center gap-2">
-                {canEditCurrentRoomProps ? (
-                  <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
-                    <Move className="w-3.5 h-3.5" />
-                    Arraste objetos com o mouse para mover ou clique para girar 360°
-                  </span>
-                ) : (
-                  <span>Clique no chão para caminhar ou nas cadeiras para sentar</span>
-                )}
+              {/* Controle Ultra de Movimentação (D-Pad segurável + Sprint + Pular) */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  className="inline-flex items-center gap-0.5 bg-white/10 rounded-lg p-0.5"
+                  role="group"
+                  aria-label="Controle direcional do avatar"
+                >
+                  {(
+                    [
+                      { key: 'left', dx: -1, dy: 0, Icon: ArrowLeft, label: 'Mover esquerda (A)' },
+                      { key: 'up', dx: 0, dy: -1, Icon: ArrowUp, label: 'Mover cima (W)' },
+                      { key: 'down', dx: 0, dy: 1, Icon: ArrowDown, label: 'Mover baixo (S)' },
+                      { key: 'right', dx: 1, dy: 0, Icon: ArrowRight, label: 'Mover direita (D)' },
+                    ] as const
+                  ).map(({ key, dx, dy, Icon, label }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-label={label}
+                      title={label}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        virtualDirRef.current = { x: dx, y: dy };
+                        ensureContinuousMoveLoop();
+                      }}
+                      onPointerUp={() => {
+                        virtualDirRef.current = { x: 0, y: 0 };
+                      }}
+                      onPointerLeave={() => {
+                        virtualDirRef.current = { x: 0, y: 0 };
+                      }}
+                      onPointerCancel={() => {
+                        virtualDirRef.current = { x: 0, y: 0 };
+                      }}
+                      className="p-1.5 rounded-md hover:bg-white/20 active:bg-[#C8235D] text-stone-100 cursor-pointer touch-none"
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSprintToggleMode((s) => !s)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    sprintToggleMode || isMySprinting
+                      ? 'bg-amber-500 text-[#1C1917]'
+                      : 'bg-white/10 hover:bg-white/20 text-stone-200'
+                  }`}
+                  title="Alternar modo Correr (ou segure Shift / clique duplo no chão)"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>{sprintToggleMode || isMySprinting ? 'Correndo' : 'Correr'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={triggerJump}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-white/20 active:bg-amber-500 active:text-[#1C1917] text-stone-100 cursor-pointer whitespace-nowrap"
+                  title="Pular (Espaço)"
+                >
+                  <span>Pular</span>
+                </button>
+
+                <span className="hidden xl:inline text-[10px] text-stone-400 pl-1">
+                  WASD/Setas · Shift Correr · Espaço Pular
+                </span>
               </div>
             </div>
           </div>

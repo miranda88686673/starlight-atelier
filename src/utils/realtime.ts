@@ -1,5 +1,6 @@
 import { GLOBAL_ROOMS } from '../data/catalog';
 import {
+  MAIN_LOBBY_DEFAULT_DJ_TRACK,
   RoomAvatarPresence,
   RoomChatMessage,
   RoomDef,
@@ -36,7 +37,15 @@ export interface SharedRoomsSnapshot {
   customRooms: RoomDef[];
   kicks: RoomKickNotice[];
   djTracksByRoom?: Record<RoomId, RoomDjTrack>;
+  defaultLobbyTrackSeeded?: boolean;
   officialOverrides?: Record<string, Partial<RoomDef>>;
+}
+
+function buildMainLobbySeedTrack(): RoomDjTrack {
+  return {
+    ...MAIN_LOBBY_DEFAULT_DJ_TRACK,
+    startedAt: Date.now(),
+  };
 }
 
 /**
@@ -194,7 +203,10 @@ function createInitialRoomsSnapshot(): SharedRoomsSnapshot {
     messagesByRoom,
     customRooms: [],
     kicks: [],
-    djTracksByRoom: {},
+    djTracksByRoom: {
+      lounge_party: buildMainLobbySeedTrack(),
+    },
+    defaultLobbyTrackSeeded: true,
     officialOverrides: {},
   };
 }
@@ -251,7 +263,26 @@ export function readRoomsSnapshot(): SharedRoomsSnapshot {
     const kicks = Array.isArray(parsed.kicks)
       ? parsed.kicks.filter((k) => now - k.at < 30_000)
       : [];
-    const djTracksByRoom = parsed.djTracksByRoom ?? {};
+    const djTracksByRoom: Record<RoomId, RoomDjTrack> = {
+      ...(parsed.djTracksByRoom ?? {}),
+    };
+    let defaultLobbyTrackSeeded = Boolean(parsed.defaultLobbyTrackSeeded);
+    if (!defaultLobbyTrackSeeded && !djTracksByRoom.lounge_party) {
+      djTracksByRoom.lounge_party = buildMainLobbySeedTrack();
+      defaultLobbyTrackSeeded = true;
+      try {
+        window.localStorage.setItem(
+          ROOMS_STORAGE_KEY,
+          JSON.stringify({
+            ...parsed,
+            djTracksByRoom,
+            defaultLobbyTrackSeeded,
+          }),
+        );
+      } catch {
+        // Silencioso em modo restrito
+      }
+    }
     const officialOverrides = parsed.officialOverrides ?? {};
 
     return {
@@ -260,6 +291,7 @@ export function readRoomsSnapshot(): SharedRoomsSnapshot {
       customRooms,
       kicks,
       djTracksByRoom,
+      defaultLobbyTrackSeeded,
       officialOverrides,
     };
   } catch {

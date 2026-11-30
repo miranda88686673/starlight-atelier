@@ -56,6 +56,12 @@ const PRESET_TRACKS: Array<{
   url: string;
 }> = [
   {
+    title: 'No Words, Just Desire 🖤 | Sensual Deep House Mix | After Dark Romance',
+    category: 'Lobby Principal',
+    videoId: 'mPiChtuPzqM',
+    url: 'https://youtu.be/mPiChtuPzqM?list=RDmPiChtuPzqM',
+  },
+  {
     title: 'Fashion Week Runway Beats · High Couture Bass',
     category: 'Passarela & Moda',
     videoId: 'jfKfPfyJRdk',

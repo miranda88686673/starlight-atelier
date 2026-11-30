@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Crosshair, RotateCw, ShieldCheck, Trash2 } from 'lucide-react';
-import type {
-  ClothingItem,
-  PurchasableWallpaperItem,
-  RoomAvatarPresence,
-  RoomDef,
-  RoomInteractiveProp,
-  StaffRoleTier,
+import { Crosshair, Music, Navigation, RotateCw, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  isMusicRoomProp,
+  type AvatarMoveMode,
+  type ClothingItem,
+  type DanceAnimationId,
+  type PurchasableWallpaperItem,
+  type RoomAvatarPresence,
+  type RoomDef,
+  type RoomInteractiveProp,
+  type StaffRoleTier,
 } from '../../types/game';
 import {
   createStudioLighting,
@@ -50,7 +53,12 @@ interface Room3DViewportProps {
   onPropRotated?: (propId: string, rotationY: number) => void;
   onPropDeleted?: (propId: string) => void;
   onProjectDjScreen?: (rect: ProjectedDjScreenRect | null) => void;
-  onWalkTo: (xPct: number, yPct: number, facing: 'left' | 'right') => void;
+  onWalkTo: (
+    xPct: number,
+    yPct: number,
+    facing: 'left' | 'right',
+    isSprint?: boolean,
+  ) => void;
   onClickProp: (prop: RoomInteractiveProp) => void;
   onClickDjBooth: () => void;
   onClickAvatar: (presence: RoomAvatarPresence) => void;
@@ -79,11 +87,17 @@ interface AvatarEntry {
   rig: Avatar3DRig;
   signature: string;
   curX: number;
+  curY: number;
   curZ: number;
   tgtX: number;
   tgtZ: number;
   rotY: number;
   isSeated: boolean;
+  moveMode?: AvatarMoveMode;
+  activeDanceId?: DanceAnimationId;
+  lastJumpAt: number;
+  jumpStartedAtPerf: number;
+  lastStepParticleAt: number;
 }
 
 export const Room3DViewport: React.FC<Room3DViewportProps> = ({
@@ -117,6 +131,10 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const [selectedPropId, setSelectedPropId] = useState<string | null>(null);
   const [gizmoPos, setGizmoPos] = useState<{ x: number; y: number; visible: boolean } | null>(null);
+  const [followAvatarCam, setFollowAvatarCam] = useState(false);
+
+  const followAvatarCamRef = useRef(followAvatarCam);
+  followAvatarCamRef.current = followAvatarCam;
 
   const presencesRef = useRef<RoomAvatarPresence[]>(presences);
   presencesRef.current = presences;
@@ -461,7 +479,7 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
         }
       }
 
-      // 4. Clique no piso para caminhar livremente por toda a área da sala
+      // 4. Clique no piso para caminhar (ou clique duplo / Shift+clique para correr!)
       if (stage?.floorMesh) {
         const floorHits = raycaster.intersectObject(stage.floorMesh, false);
         if (floorHits.length > 0) {
@@ -469,10 +487,12 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
           const pct = worldToRoomPct(pt.x, pt.z);
           const me = presencesRef.current.find((p) => p.clientId === currentClientId);
           const curPctX = me?.x ?? 50;
+          const isSprint = ev.detail >= 2 || ev.shiftKey;
           callbacksRef.current.onWalkTo(
             pct.x,
             pct.y,
-            pct.x >= curPctX ? 'right' : 'left'
+            pct.x >= curPctX ? 'right' : 'left',
+            isSprint,
           );
         }
       }
@@ -482,9 +502,47 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
 
+    // Pool pré-alocado de partículas de poeira/brilho nos pés (pulo & corrida, zero alocações)
+    const DUST_COUNT = 48;
+    const dustPositions = new Float32Array(DUST_COUNT * 3);
+    const dustVelocities = new Float32Array(DUST_COUNT * 3);
+    const dustLife = new Float32Array(DUST_COUNT);
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+    const dustMat = new THREE.PointsMaterial({
+      color: 0xfde68a,
+      size: 0.085,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    const dustPoints = new THREE.Points(dustGeo, dustMat);
+    dustPoints.frustumCulled = false;
+    scene.add(dustPoints);
+    let dustCursor = 0;
+
+    const emitFootDust = (wx: number, wy: number, wz: number, count: number, burstSpeed: number) => {
+      for (let i = 0; i < count; i++) {
+        const idx = dustCursor;
+        dustCursor = (dustCursor + 1) % DUST_COUNT;
+        const ang = (i / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.5;
+        dustPositions[idx * 3] = wx + Math.cos(ang) * 0.12;
+        dustPositions[idx * 3 + 1] = wy + 0.05;
+        dustPositions[idx * 3 + 2] = wz + Math.sin(ang) * 0.12;
+        dustVelocities[idx * 3] = Math.cos(ang) * burstSpeed;
+        dustVelocities[idx * 3 + 1] = 0.45 + Math.random() * 0.55;
+        dustVelocities[idx * 3 + 2] = Math.sin(ang) * burstSpeed;
+        dustLife[idx] = 1.0;
+      }
+      dustGeo.attributes.position.needsUpdate = true;
+    };
+
     let rafId = 0;
     let lastDraw = 0;
     let lastLabelSync = 0;
+    let prevTickTime = performance.now();
+    let prevFollowX: number | null = null;
+    let prevFollowZ: number | null = null;
     const clock = new THREE.Clock();
     const projVec = new THREE.Vector3();
     const cornerTL = new THREE.Vector3();
@@ -496,6 +554,8 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
       rafId = requestAnimationFrame(tick);
       if (bundle.isSoftware && now - lastDraw < 65) return;
       lastDraw = now;
+      const dt = Math.min(0.08, Math.max(0.001, (now - prevTickTime) / 1000));
+      prevTickTime = now;
 
       const t = clock.getElapsedTime();
 
@@ -663,27 +723,102 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
         });
       }
 
-      // Atualiza avatares 3D
-      for (const entry of avatarsMapRef.current.values()) {
+      // Atualiza avatares 3D (movimento suave, corrida, pulo parabólico, dança e poses dinâmicas)
+      const JUMP_DURATION_MS = 560;
+      for (const [cid, entry] of avatarsMapRef.current.entries()) {
         const dx = entry.tgtX - entry.curX;
         const dz = entry.tgtZ - entry.curZ;
         const dist = Math.hypot(dx, dz);
-        const isWalking = dist > 0.05 && !entry.isSeated;
-        if (dist > 0.01) {
-          entry.curX = THREE.MathUtils.lerp(entry.curX, entry.tgtX, 0.12);
-          entry.curZ = THREE.MathUtils.lerp(entry.curZ, entry.tgtZ, 0.12);
-          if (isWalking) {
-            entry.rotY = Math.atan2(dx, dz);
+        const isMoving = dist > 0.03 && !entry.isSeated;
+        const isSprinting = entry.moveMode === 'run';
+        if (dist > 0.004) {
+          const followLambda = isSprinting ? 15 : 11;
+          entry.curX = THREE.MathUtils.damp(entry.curX, entry.tgtX, followLambda, dt);
+          entry.curZ = THREE.MathUtils.damp(entry.curZ, entry.tgtZ, followLambda, dt);
+          if (isMoving) {
+            const targetRot = Math.atan2(dx, dz);
+            const rotDiff = Math.atan2(
+              Math.sin(targetRot - entry.rotY),
+              Math.cos(targetRot - entry.rotY),
+            );
+            entry.rotY += rotDiff * Math.min(1, dt * 13);
           }
         }
-        entry.rig.root.position.set(entry.curX, 0, entry.curZ);
+
+        // Arco parabólico de pulo + emissão de partículas de decolagem/aterrissagem
+        let inJumpArc = false;
+        const jumpElapsed = now - entry.jumpStartedAtPerf;
+        if (entry.jumpStartedAtPerf > 0 && jumpElapsed >= 0 && jumpElapsed < JUMP_DURATION_MS) {
+          const u = jumpElapsed / JUMP_DURATION_MS;
+          entry.curY = 4 * 0.78 * u * (1 - u);
+          inJumpArc = true;
+        } else {
+          if (entry.curY > 0.01) {
+            emitFootDust(entry.curX, 0, entry.curZ, 8, 0.75);
+          }
+          entry.curY = 0;
+        }
+
+        if (isMoving && isSprinting && !inJumpArc && now - entry.lastStepParticleAt > 170) {
+          entry.lastStepParticleAt = now;
+          emitFootDust(entry.curX, 0, entry.curZ, 3, 0.4);
+        }
+
+        entry.rig.root.position.set(entry.curX, entry.curY, entry.curZ);
         entry.rig.root.rotation.y = entry.rotY;
-        updateAvatarPose(
-          entry.rig,
-          entry.isSeated ? 'sit' : isWalking ? 'walk' : 'idle',
-          t
-        );
+
+        const targetPose = inJumpArc
+          ? 'jump'
+          : entry.isSeated
+            ? 'sit'
+            : isMoving
+              ? isSprinting
+                ? 'run'
+                : 'walk'
+              : entry.activeDanceId
+                ? entry.activeDanceId
+                : 'idle';
+
+        updateAvatarPose(entry.rig, targetPose, t);
         animateAvatarCompanions(entry.rig.root, t);
+
+        if (cid === currentClientId && followAvatarCamRef.current) {
+          if (prevFollowX !== null && prevFollowZ !== null) {
+            const camDx = entry.curX - prevFollowX;
+            const camDz = entry.curZ - prevFollowZ;
+            controls.target.x += camDx;
+            controls.target.z += camDz;
+            camera.position.x += camDx;
+            camera.position.z += camDz;
+          }
+          prevFollowX = entry.curX;
+          prevFollowZ = entry.curZ;
+        }
+      }
+
+      if (!followAvatarCamRef.current) {
+        prevFollowX = null;
+        prevFollowZ = null;
+      }
+
+      // Atualiza partículas de poeira/salto
+      let anyDustAlive = false;
+      for (let i = 0; i < DUST_COUNT; i++) {
+        if (dustLife[i] > 0) {
+          anyDustAlive = true;
+          dustLife[i] = Math.max(0, dustLife[i] - dt * 2.1);
+          dustPositions[i * 3] += dustVelocities[i * 3] * dt;
+          dustPositions[i * 3 + 1] += dustVelocities[i * 3 + 1] * dt;
+          dustPositions[i * 3 + 2] += dustVelocities[i * 3 + 2] * dt;
+          dustVelocities[i * 3 + 1] -= 1.6 * dt;
+          if (dustPositions[i * 3 + 1] < 0.01) dustPositions[i * 3 + 1] = 0.01;
+          if (dustLife[i] <= 0) {
+            dustPositions[i * 3 + 1] = -20;
+          }
+        }
+      }
+      if (anyDustAlive) {
+        dustGeo.attributes.position.needsUpdate = true;
       }
 
       controls.update();
@@ -954,16 +1089,28 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
           rig,
           signature: sig,
           curX,
+          curY: 0,
           curZ,
           tgtX: world.x,
           tgtZ: world.z,
           rotY: p.facing === 'left' ? -Math.PI * 0.15 : Math.PI * 0.15,
           isSeated: Boolean(p.isSeated),
+          moveMode: p.moveMode,
+          activeDanceId: p.activeDanceId,
+          lastJumpAt: p.lastJumpAt ?? 0,
+          jumpStartedAtPerf: 0,
+          lastStepParticleAt: 0,
         });
       } else {
         existing.tgtX = world.x;
         existing.tgtZ = world.z;
         existing.isSeated = Boolean(p.isSeated);
+        existing.moveMode = p.moveMode;
+        existing.activeDanceId = p.activeDanceId;
+        if (p.lastJumpAt && p.lastJumpAt > existing.lastJumpAt) {
+          existing.lastJumpAt = p.lastJumpAt;
+          existing.jumpStartedAtPerf = performance.now();
+        }
         if (existing.isSeated) {
           existing.rotY = 0;
         }
@@ -995,7 +1142,7 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
     >
       <canvas ref={canvasRef} className="w-full h-full block cursor-pointer" />
 
-      {/* Controle rápido de Câmera Livre (Focar no Avatar sem travar a câmera) */}
+      {/* Controle rápido de Câmera Livre & Modo Seguir */}
       <div className="absolute top-3 left-3 z-30 flex items-center gap-1.5">
         <button
           type="button"
@@ -1005,6 +1152,26 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
         >
           <Crosshair className="w-3.5 h-3.5 text-amber-400" />
           <span>Focar Avatar</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setFollowAvatarCam((prev) => {
+              const next = !prev;
+              if (next) handleFocusMyAvatar();
+              return next;
+            });
+          }}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold shadow-lg transition-colors cursor-pointer ${
+            followAvatarCam
+              ? 'bg-[#C8235D] text-white border-[#F472B6]'
+              : 'bg-[#1C1917]/90 hover:bg-[#1C1917] text-stone-200 border-white/20'
+          }`}
+          title="Seguir automaticamente seu avatar ao caminhar ou correr pela sala"
+        >
+          <Navigation className="w-3.5 h-3.5" />
+          <span>{followAvatarCam ? 'Seguindo' : 'Seguir'}</span>
         </button>
       </div>
 
@@ -1175,6 +1342,17 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
                 <span className="text-[10px] text-stone-400 text-center">
                   🖱️ Arraste pelo chão com o mouse
                 </span>
+
+                {isMusicRoomProp(propObj) && (
+                  <button
+                    type="button"
+                    onClick={() => callbacksRef.current.onClickDjBooth()}
+                    className="w-full py-1.5 px-2.5 bg-[#C8235D] hover:bg-[#A61B4B] text-white rounded-lg font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Music className="w-3.5 h-3.5" />
+                    <span>Tocar YouTube</span>
+                  </button>
+                )}
               </div>
             </div>
           );

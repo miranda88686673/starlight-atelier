@@ -48,6 +48,12 @@ export const ItemPreviewSvg: React.FC<ItemPreviewSvgProps> = ({
       return { x: 18, y: 86, w: 244, h: 176 };
     }
     if (
+      item.threeSpec?.garmentSilhouette === 'acc_black_dragon' ||
+      item.id === 'legendary_dragao_negro_eclipse'
+    ) {
+      return { x: 172, y: 98, w: 88, h: 66 };
+    }
+    if (
       item.id === 'acc_cetro_real_vip' ||
       item.id === 'legendary_cetro_cristal_raios' ||
       item.threeSpec?.garmentSilhouette === 'acc_scepter' ||

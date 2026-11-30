@@ -93,6 +93,7 @@ export function buildInitialPlayerProgressServer(
     ownedFurnitureIds: ['furn_tapete_persa', 'furn_sofa_veludo', 'furn_luminaria_arco'],
     ownedRoomTemplateIds: ['tpl_room_cozy', 'tpl_room_lounge'],
     ownedWallpaperIds: ['wp_boiserie_marfim'],
+    ownedAnimationIds: ['anim_aceno_amigavel'],
     equipped: {},
     skinTone: 'pessego',
     avatarGender,

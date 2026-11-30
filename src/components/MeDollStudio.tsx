@@ -69,6 +69,7 @@ interface MeDollStudioProps {
   onChangeFaceCustomization: (fc: AvatarFaceCustomization) => void;
   onGoToShop: () => void;
   onGoToProfile: () => void;
+  ownedAnimationIds?: string[];
 }
 
 const CATEGORIES: Array<'todas' | ClothingCategory> = [
@@ -128,6 +129,7 @@ export const MeDollStudio: React.FC<MeDollStudioProps> = ({
   onChangeFaceCustomization,
   onGoToShop,
   onGoToProfile,
+  ownedAnimationIds = ['anim_aceno_amigavel'],
 }) => {
   const three = useThreeScene();
 
@@ -586,6 +588,31 @@ export const MeDollStudio: React.FC<MeDollStudioProps> = ({
                       {p === 'idle' ? 'Natural' : p === 'runway' ? 'Desfile' : 'Sentado'}
                     </button>
                   ))}
+                  {ownedAnimationIds.length > 0 && (
+                    <select
+                      aria-label="Testar animação de dança na MeDoll"
+                      value={
+                        pose !== 'idle' && pose !== 'runway' && pose !== 'sit'
+                          ? pose
+                          : ''
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value as Avatar3DPose;
+                        setPose(val || 'idle');
+                      }}
+                      className="bg-[#292524] text-amber-200 text-[10px] font-bold rounded px-1.5 py-1 border border-white/15 focus:outline-none cursor-pointer max-w-[110px]"
+                    >
+                      <option value="">Dançar...</option>
+                      {ownedAnimationIds.map((animId) => (
+                        <option key={animId} value={animId}>
+                          {animId
+                            .replace(/^anim_/, '')
+                            .replace(/_/g, ' ')
+                            .replace(/\b\w/g, (c) => c.toUpperCase())}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
             </div>

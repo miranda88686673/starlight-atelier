@@ -704,7 +704,9 @@ export const GlobalDesignerWorkbench: React.FC<GlobalDesignerWorkbenchProps> = (
                 <option value="tpl_sofa">Sofá Lounge</option>
                 <option value="tpl_cama">Cama King</option>
                 <option value="tpl_mesa">Mesa de Centro</option>
-                <option value="tpl_dj">Cabine de DJ</option>
+                <option value="tpl_dj">Cabine de DJ (YouTube)</option>
+                <option value="tpl_jukebox">Jukebox Neon (YouTube)</option>
+                <option value="tpl_caixa_som">Sistema de Som &amp; Vitrola (YouTube)</option>
                 <option value="tpl_lustre">Lustre Cristal</option>
               </select>
               <div className="flex gap-2">

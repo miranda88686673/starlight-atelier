@@ -3,8 +3,10 @@ import * as THREE from 'three';
 import {
   Armchair,
   ArrowLeft,
+  Disc3,
   FlipHorizontal2,
   Lock,
+  Music,
   Plus,
   RotateCcw,
   Save,
@@ -12,20 +14,26 @@ import {
   Sparkles,
   Trash2,
   User,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { DEFAULT_SUITE_ITEMS, SKIN_TONES } from '../data/catalog';
 import {
+  isMusicFurnitureDef,
   AvatarFaceCustomization,
   AvatarGender,
   CATEGORY_LABELS,
   ClothingCategory,
   ClothingItem,
+  DanceAnimationId,
   EquippedOutfit,
   FurnitureDef,
   ItemGenderStyle,
   PlacedFurniture,
   PublicProfileSummary,
   PurchasableWallpaperItem,
+  RoomDjQueuedTrack,
+  RoomDjTrack,
   SkinToneId,
   SuiteAvatarPosition,
   SuiteLayoutState,
@@ -37,6 +45,11 @@ import {
   isClothingItemEquipped,
   isItemCompatibleWithGender,
 } from '../utils/storage';
+import {
+  DJMediaSyncController,
+  type DjPlaybackStatus,
+} from '../core/media/DJMediaSyncController';
+import { DjBoothModal } from './DjBoothModal';
 import { ProfileAvatar } from './ProfileAvatar';
 import { StaffRoleBadge, VipBadge } from './StaffDirectory';
 import { Suite3DViewport } from './three/Suite3DViewport';
@@ -75,12 +88,14 @@ interface SuiteRoomProps {
   isAccountVip?: boolean;
   visitingProfile?: PublicProfileSummary | null;
   onExitVisit?: () => void;
+  onBackToHub?: () => void;
   onOpenHostProfile?: (profile: PublicProfileSummary) => void;
   onUpdateSuite: (nextSuite: SuiteLayoutState, explicitSave?: boolean) => void;
   onToggleEquip: (item: ClothingItem) => void;
   onChangeSkinTone: (tone: SkinToneId) => void;
   onClearOutfit: () => void;
   onGoToShop: () => void;
+  activeDanceId?: DanceAnimationId;
 }
 
 const ROOM_THEMES: Record<
@@ -160,12 +175,14 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
   isAccountVip = false,
   visitingProfile,
   onExitVisit,
+  onBackToHub,
   onOpenHostProfile,
   onUpdateSuite,
   onToggleEquip,
   onChangeSkinTone,
   onClearOutfit,
   onGoToShop,
+  activeDanceId,
 }) => {
   const isVisiting = Boolean(visitingProfile);
   const displayUsername = visitingProfile ? visitingProfile.username : username;
@@ -180,6 +197,15 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<'todas' | ClothingCategory>('todas');
   const [genderFilter, setGenderFilter] = useState<'todos' | 'compativel'>('todos');
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [showDjModal, setShowDjModal] = useState(false);
+  const [djVolume, setDjVolume] = useState(70);
+  const [isDjMuted, setIsDjMuted] = useState(false);
+  const [djStatus, setDjStatus] = useState<DjPlaybackStatus>({
+    state: 'idle',
+    needsAudioUnlock: false,
+  });
+  const djHostRef = useRef<HTMLDivElement | null>(null);
+  const djControllerRef = useRef<DJMediaSyncController | null>(null);
 
   const avatarPos = displaySuite.avatarPos ?? DEFAULT_AVATAR_POS;
 
@@ -262,6 +288,18 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
   const selectedFurniture = !isVisiting
     ? visiblePlacedItems.find((item) => item.instanceId === selectedId)
     : undefined;
+
+  const selectedFurnitureDef = selectedFurniture
+    ? resolvedFurnitureCatalog.find((f) => f.id === selectedFurniture.furnitureId)
+    : undefined;
+
+  const hasMusicFurniture = useMemo(() => {
+    const byId = new Map(resolvedFurnitureCatalog.map((f) => [f.id, f]));
+    return visiblePlacedItems.some((item) => isMusicFurnitureDef(byId.get(item.furnitureId)));
+  }, [visiblePlacedItems, resolvedFurnitureCatalog]);
+
+  const activeDjTrack = displaySuite.djTrack;
+  const hasActiveDjVideo = Boolean(activeDjTrack?.videoId);
 
   const theme = ROOM_THEMES[displaySuite.theme] ?? ROOM_THEMES.paris_marfim;
 
@@ -409,6 +447,7 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
       if (!def) continue;
       const grp = buildFurniture3D(def);
       grp.userData.instanceId = placed.instanceId;
+      grp.userData.isMusicPlayer = isMusicFurnitureDef(def);
       const w = suitePxToWorld(placed.x, placed.y);
       grp.position.set(w.x, 0, w.z);
       const rotDeg = placed.rotationY ?? (placed.flipped ? 180 : 0);
@@ -427,6 +466,68 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
       }
     }
   }, [three, three.isReady, visiblePlacedItems, resolvedFurnitureCatalog, selectedId]);
+
+  useEffect(() => {
+    const host = djHostRef.current;
+    if (!host) return;
+    const controller = new DJMediaSyncController();
+    controller.setOnStatusChange((status) => setDjStatus(status));
+    djControllerRef.current = controller;
+    void controller.mount(host).catch(() => undefined);
+    return () => {
+      controller.setOnStatusChange(undefined);
+      controller.destroy();
+      djControllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = djControllerRef.current;
+    if (!controller) return;
+    controller.setMuted(isDjMuted);
+    controller.setVolume(djVolume);
+    if (activeDjTrack?.videoId) {
+      controller.syncTrack({
+        video_id: activeDjTrack.videoId,
+        started_at: activeDjTrack.startedAt,
+        is_playing: activeDjTrack.isPlaying,
+      });
+    } else {
+      controller.syncTrack(null);
+    }
+  }, [activeDjTrack?.videoId, activeDjTrack?.startedAt, activeDjTrack?.isPlaying, isDjMuted, djVolume]);
+
+  useEffect(() => {
+    const controller = djControllerRef.current;
+    if (!controller) return;
+    controller.setOnEnded(() => {
+      if (isVisiting) return;
+      const q = activeDjTrack?.queue ?? [];
+      if (q.length > 0) {
+        const [nextItem, ...rest] = q;
+        onUpdateSuite({
+          ...suite,
+          djTrack: {
+            videoId: nextItem.videoId,
+            youtubeUrl: nextItem.youtubeUrl,
+            title: nextItem.title,
+            addedBy: nextItem.addedBy,
+            startedAt: Date.now(),
+            isPlaying: true,
+            queue: rest,
+          },
+          lastSavedAt: getTimestamp(),
+        });
+      } else if (activeDjTrack?.isPlaying) {
+        controller.syncTrack({
+          video_id: activeDjTrack.videoId,
+          started_at: Date.now(),
+          is_playing: true,
+        });
+      }
+    });
+    return () => controller.setOnEnded(undefined);
+  }, [activeDjTrack, isVisiting, onUpdateSuite, suite]);
 
   const getTimestamp = () =>
     new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -491,8 +592,86 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
       },
       true,
     );
-    setSaveNotice('Layout da Suíte e visual salvos no navegador.');
+    setSaveNotice('Layout da Sala Pessoal e visual salvos no navegador.');
     window.setTimeout(() => setSaveNotice(null), 2400);
+  };
+
+  const handleSetSuiteDjTrack = (newTrack: RoomDjTrack) => {
+    if (isVisiting) return;
+    if (isDjMuted) setIsDjMuted(false);
+    djControllerRef.current?.unlockAudio();
+    onUpdateSuite(
+      {
+        ...suite,
+        djTrack: newTrack,
+        lastSavedAt: getTimestamp(),
+      },
+      true,
+    );
+  };
+
+  const handleAddSuiteDjQueue = (item: RoomDjQueuedTrack) => {
+    if (isVisiting) return;
+    if (!suite.djTrack) {
+      handleSetSuiteDjTrack({
+        videoId: item.videoId,
+        youtubeUrl: item.youtubeUrl,
+        title: item.title,
+        addedBy: item.addedBy,
+        startedAt: Date.now(),
+        isPlaying: true,
+        queue: [],
+      });
+      return;
+    }
+    onUpdateSuite({
+      ...suite,
+      djTrack: {
+        ...suite.djTrack,
+        queue: [...(suite.djTrack.queue ?? []), item],
+      },
+      lastSavedAt: getTimestamp(),
+    });
+  };
+
+  const handleRemoveSuiteDjQueue = (queueItemId: string) => {
+    if (isVisiting || !suite.djTrack) return;
+    onUpdateSuite({
+      ...suite,
+      djTrack: {
+        ...suite.djTrack,
+        queue: (suite.djTrack.queue ?? []).filter((q) => q.id !== queueItemId),
+      },
+      lastSavedAt: getTimestamp(),
+    });
+  };
+
+  const handlePlayNextSuiteDjQueue = () => {
+    if (isVisiting || !suite.djTrack) return;
+    const queue = suite.djTrack.queue ?? [];
+    if (queue.length === 0) return;
+    const [nextItem, ...rest] = queue;
+    handleSetSuiteDjTrack({
+      videoId: nextItem.videoId,
+      youtubeUrl: nextItem.youtubeUrl,
+      title: nextItem.title,
+      addedBy: nextItem.addedBy,
+      startedAt: Date.now(),
+      isPlaying: true,
+      queue: rest,
+    });
+  };
+
+  const handleClearSuiteDjTrack = () => {
+    if (isVisiting) return;
+    onUpdateSuite(
+      {
+        ...suite,
+        djTrack: undefined,
+        lastSavedAt: getTimestamp(),
+      },
+      true,
+    );
   };
 
   const handleResetSuite = () => {
@@ -513,15 +692,27 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
       <section className="lg:col-span-8 bg-white border border-[#E6E0D8] rounded-xl p-5 flex flex-col justify-between">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#EFEAE3]">
           <div>
-            <h2 className="font-display text-2xl font-bold text-[#1C1917] tracking-tight">
-              {isVisiting ? `Suíte de ${displayUsername}` : 'Minha Suíte & Armário'}
-            </h2>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {!isVisiting && onBackToHub && (
+                <button
+                  type="button"
+                  onClick={onBackToHub}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#1C1917] bg-[#F5F2EC] hover:bg-[#EAE4DA] rounded-lg transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Minhas Salas
+                </button>
+              )}
+              <h2 className="font-display text-2xl font-bold text-[#1C1917] tracking-tight">
+                {isVisiting ? `Sala Pessoal de ${displayUsername}` : 'Minha Sala Pessoal & Armário'}
+              </h2>
+            </div>
             <p className="text-xs text-[#6B645D] mt-0.5">
               {isVisiting ? (
-                `Você está visitando o quarto decorado de ${displayUsername}`
+                `Você está visitando a sala decorada de ${displayUsername}`
               ) : (
                 <>
-                  Vista sua MeDoll dentro do quarto e arraste móveis livremente · Salvo às{' '}
+                  Vista sua MeDoll, posicione móveis e toque YouTube nos itens de música · Salvo às{' '}
                   <span className="font-mono-num">{displaySuite.lastSavedAt}</span>
                 </>
               )}
@@ -535,7 +726,7 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1C1917] hover:bg-[#332E2B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Voltar para Minha Suíte
+              Voltar para Minhas Salas
             </button>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
@@ -606,11 +797,20 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
 
               <button
                 type="button"
+                onClick={() => setShowDjModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#92400E] bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#F59E0B]/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Disc3 className={`w-3.5 h-3.5 ${activeDjTrack?.isPlaying ? 'animate-spin' : ''}`} />
+                Música YouTube
+              </button>
+
+              <button
+                type="button"
                 onClick={handleExplicitSave}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1C1917] hover:bg-[#332E2B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
-                Salvar Suíte
+                Salvar Sala
               </button>
             </div>
           )}
@@ -657,6 +857,16 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
                       +180°
                     </button>
                   </div>
+                  {isMusicFurnitureDef(selectedFurnitureDef) && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDjModal(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#C8235D] hover:bg-[#A61B4B] rounded-md cursor-pointer"
+                    >
+                      <Music className="w-3.5 h-3.5" />
+                      Tocar YouTube
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleRemoveSelected}
@@ -670,9 +880,93 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
               </>
             ) : (
               <span className="text-xs text-[#6B645D]">
-                Clique no piso 3D para caminhar com sua MeDoll, arraste móveis ou vista roupas pelo Armário ao lado.
+                Clique no piso 3D para caminhar com sua MeDoll, arraste móveis ou clique em itens de música para abrir o YouTube.
               </span>
             )}
+          </div>
+        )}
+
+        {(hasActiveDjVideo || hasMusicFurniture) && (
+          <div className="mb-3 px-3 py-2 rounded-xl bg-[#1C1917] border border-[#F59E0B]/40 text-white flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <Disc3
+                className={`w-4 h-4 text-[#F59E0B] shrink-0 ${
+                  activeDjTrack?.isPlaying ? 'animate-spin' : ''
+                }`}
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#FDE68A] truncate">
+                  {activeDjTrack?.title || 'Aparelho de som pronto · Conectado ao YouTube'}
+                </p>
+                <p className="text-[10px] text-[#D6D3D1] truncate">
+                  {activeDjTrack?.videoId
+                    ? `Tocando na sala de ${displayUsername}`
+                    : 'Clique no móvel de som ou em Escolher Música para tocar'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(djStatus.needsAudioUnlock || djStatus.state === 'blocked') &&
+                hasActiveDjVideo &&
+                !isDjMuted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsDjMuted(false);
+                      djControllerRef.current?.unlockAudio();
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-bold text-[#1C1917] bg-[#F59E0B] hover:bg-[#FBBF24] rounded-lg cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    Ativar Som
+                  </button>
+                )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !isDjMuted;
+                  setIsDjMuted(next);
+                  if (!next) djControllerRef.current?.unlockAudio();
+                }}
+                className="p-1.5 text-[#FDE68A] hover:text-white bg-white/10 hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
+                title={isDjMuted ? 'Desmutar YouTube' : 'Mutar YouTube'}
+              >
+                {isDjMuted || djVolume === 0 ? (
+                  <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={isDjMuted ? 0 : djVolume}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setDjVolume(v);
+                  if (v > 0 && isDjMuted) {
+                    setIsDjMuted(false);
+                    djControllerRef.current?.unlockAudio();
+                  }
+                }}
+                aria-label="Volume do som da sala"
+                className="w-20 accent-[#F59E0B] cursor-pointer"
+              />
+
+              {!isVisiting && (
+                <button
+                  type="button"
+                  onClick={() => setShowDjModal(true)}
+                  className="px-2.5 py-1 text-[11px] font-bold bg-[#F59E0B] hover:bg-[#D97706] text-[#1C1917] rounded-lg transition-colors cursor-pointer"
+                >
+                  {hasActiveDjVideo ? 'Trocar Música' : 'Escolher Música'}
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -681,6 +975,9 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
             selectedInstanceId={selectedId}
             onSelectFurniture={(instanceId) => {
               if (!isVisiting) setSelectedId(instanceId);
+            }}
+            onActivateMusicFurniture={() => {
+              if (!isVisiting) setShowDjModal(true);
             }}
             onMoveFurniture={(instanceId, nextX, nextY) => {
               if (isVisiting) return;
@@ -693,6 +990,7 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
               });
             }}
             avatarPos={avatarPos}
+            activeDanceId={!isVisiting ? activeDanceId : undefined}
             onWalkAvatar={(nextX, nextY, facingRight) => {
               if (isVisiting) return;
               onUpdateSuite({
@@ -711,6 +1009,16 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
             floorMeshRef={floorMeshRef}
             selectionRingRef={selectionRingRef}
             currentAvatarWorldRef={currentAvatarWorldRef}
+          />
+
+          <div
+            ref={djHostRef}
+            className="absolute z-20 overflow-hidden rounded-lg border border-amber-400/70 bg-black shadow-lg"
+            style={
+              hasActiveDjVideo
+                ? { right: 12, top: 12, width: 208, height: 117 }
+                : { left: -9999, top: 0, width: 208, height: 117, opacity: 0, pointerEvents: 'none' }
+            }
           />
         </div>
 
@@ -780,7 +1088,7 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
               </div>
 
               <p className="text-xs text-[#6B645D] leading-relaxed">
-                Você está explorando a Suíte decorada por {visitingProfile.username}. A decoração e o visual do avatar permanecem protegidos durante a visita.
+                Você está explorando a sala pessoal decorada por {visitingProfile.username}. A decoração e o visual do avatar permanecem protegidos durante a visita.
               </p>
             </div>
 
@@ -801,7 +1109,7 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
                 className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-[#C8235D] hover:bg-[#A61B4B] rounded-lg transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                Voltar para Minha Suíte
+                Voltar para Minhas Salas
               </button>
             </div>
           </div>
@@ -810,7 +1118,7 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
             <div
               className="grid grid-cols-2 gap-1 p-1 bg-[#F5F2EC] rounded-xl mb-4"
               role="tablist"
-              aria-label="Ferramentas da Suíte"
+              aria-label="Ferramentas da Sala"
             >
               <button
                 type="button"
@@ -848,7 +1156,7 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="font-display text-xl font-bold text-[#1C1917]">
-                        Armário da Suíte
+                        Armário da Sala
                       </h3>
                       <p className="text-[11px] text-[#6B645D]">
                         Troque o look sem sair do quarto
@@ -1149,6 +1457,36 @@ export const SuiteRoom: React.FC<SuiteRoomProps> = ({
           </>
         )}
       </aside>
+
+      {showDjModal && !isVisiting && (
+        <DjBoothModal
+          roomId={`suite_${username}`}
+          roomName={`Sala Pessoal de ${username}`}
+          currentTrack={activeDjTrack}
+          currentUser={username}
+          isHostOrStaff={true}
+          volume={djVolume}
+          isMuted={isDjMuted}
+          onChangeVolume={(v) => {
+            setDjVolume(v);
+            if (v > 0 && isDjMuted) {
+              setIsDjMuted(false);
+              djControllerRef.current?.unlockAudio();
+            }
+          }}
+          onToggleMute={() => {
+            const next = !isDjMuted;
+            setIsDjMuted(next);
+            if (!next) djControllerRef.current?.unlockAudio();
+          }}
+          onSetTrack={handleSetSuiteDjTrack}
+          onAddToQueue={handleAddSuiteDjQueue}
+          onRemoveFromQueue={handleRemoveSuiteDjQueue}
+          onPlayNextFromQueue={handlePlayNextSuiteDjQueue}
+          onClearTrack={handleClearSuiteDjTrack}
+          onClose={() => setShowDjModal(false)}
+        />
+      )}
     </div>
   );
 };

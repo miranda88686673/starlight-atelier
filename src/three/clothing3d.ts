@@ -2129,6 +2129,13 @@ function attachOutfitNodes(params: {
         dragon.userData.baseZ,
       );
       attachClothing('acessorios', targets.torso, dragon);
+    } else if (sil === 'acc_black_dragon') {
+      const blackDragon = buildBlackEclipseDragon3DGroup(accItem, mat, secMat, trimMat);
+      blackDragon.userData.isBlackDragonCompanion = true;
+      blackDragon.userData.baseX = m.shoulderHalfW * 2.0 + 0.34;
+      blackDragon.userData.baseZ = 0.14;
+      blackDragon.position.set(blackDragon.userData.baseX, 0, blackDragon.userData.baseZ);
+      attachClothing('acessorios', targets.root, blackDragon);
     } else if (sil === 'acc_white_tiger') {
       const tiger = buildWhiteTiger3DGroup(accItem, mat, secMat, trimMat);
       tiger.userData.isWalkingCompanion = true;
@@ -2659,6 +2666,244 @@ function buildFlyingDragon3DGroup(
   return dragon;
 }
 
+function buildBlackEclipseDragon3DGroup(
+  item: ClothingItem,
+  _mat: THREE.Material,
+  _secMat: THREE.Material,
+  _trimMat: THREE.Material
+): THREE.Group {
+  const dragon = new THREE.Group();
+  dragon.name = 'BlackEclipseDragonCompanion';
+
+  const bodyRoot = new THREE.Group();
+  bodyRoot.userData.isBlackDragonBodyRoot = true;
+  dragon.add(bodyRoot);
+
+  const scaleMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(item.swatchColor || '#0B0B10'),
+    roughness: 0.32,
+    metalness: 0.28,
+    clearcoat: 0.42,
+    clearcoatRoughness: 0.25,
+  });
+  const bellyMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(item.secondaryColor || '#171722'),
+    roughness: 0.5,
+    metalness: 0.18,
+  });
+  const wingMembraneMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0d0d14,
+    emissive: 0x160409,
+    emissiveIntensity: 0.25,
+    roughness: 0.42,
+    metalness: 0.16,
+    transparent: true,
+    opacity: 0.94,
+    side: THREE.DoubleSide,
+  });
+  const redEyeMat = new THREE.MeshStandardMaterial({
+    color: 0xff1e38,
+    emissive: 0xff1128,
+    emissiveIntensity: 1.55,
+    roughness: 0.08,
+  });
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x050508 });
+  const redDiamondMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(item.accentColor || '#EF4444'),
+    emissive: 0xdc2626,
+    emissiveIntensity: 0.9,
+    roughness: 0.06,
+    metalness: 0.15,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    reflectivity: 1.0,
+  });
+  const clawMat = new THREE.MeshStandardMaterial({
+    color: 0x24242e,
+    roughness: 0.25,
+    metalness: 0.65,
+  });
+
+  // Torso dracônico negro musculoso (patas tocam exatamente y = 0 quando pousado)
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.088, 20, 16), scaleMat);
+  torso.scale.set(0.76, 0.84, 1.52);
+  torso.position.set(0, 0.205, 0);
+  torso.castShadow = true;
+  bodyRoot.add(torso);
+
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.068, 16, 14), bellyMat);
+  chest.scale.set(0.78, 0.85, 1.25);
+  chest.position.set(0, 0.185, 0.032);
+  bodyRoot.add(chest);
+
+  // Cristas dorsais negras
+  for (let i = 0; i < 5; i++) {
+    const spine = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.034, 6), clawMat);
+    spine.position.set(0, 0.275 - i * 0.008, 0.068 - i * 0.044);
+    spine.rotation.x = -0.45;
+    bodyRoot.add(spine);
+  }
+
+  // Pescoço e cabeça articulada para olhar suavemente para os lados
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.046, 0.105, 14), scaleMat);
+  neck.position.set(0, 0.268, 0.125);
+  neck.rotation.x = 0.56;
+  neck.castShadow = true;
+  bodyRoot.add(neck);
+
+  const headPivot = new THREE.Group();
+  headPivot.userData.isBlackDragonHead = true;
+  headPivot.position.set(0, 0.322, 0.165);
+  bodyRoot.add(headPivot);
+
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.058, 18, 16), scaleMat);
+  cranium.scale.set(0.92, 0.84, 1.18);
+  cranium.castShadow = true;
+  headPivot.add(cranium);
+
+  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.042, 0.072), scaleMat);
+  snout.position.set(0, -0.01, 0.068);
+  snout.castShadow = true;
+  headPivot.add(snout);
+
+  const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.018, 0.062), bellyMat);
+  lowerJaw.position.set(0, -0.032, 0.062);
+  headPivot.add(lowerJaw);
+
+  for (const side of [-1, 1]) {
+    // Olhos vermelhos brilhantes com pupila dracônica vertical
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.0135, 12, 10), redEyeMat);
+    eye.scale.set(0.85, 0.95, 1.1);
+    eye.position.set(side * 0.036, 0.014, 0.046);
+
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.0058, 8, 8), pupilMat);
+    pupil.scale.set(0.45, 1.25, 0.65);
+    pupil.position.set(side * 0.038, 0.014, 0.056);
+
+    // Chifres negros recurvados
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.013, 0.075, 8), clawMat);
+    horn.position.set(side * 0.034, 0.055, -0.025);
+    horn.rotation.x = -0.82;
+    horn.rotation.z = side * -0.3;
+
+    const cheekSpike = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.028, 6), clawMat);
+    cheekSpike.position.set(side * 0.048, -0.008, 0.012);
+    cheekSpike.rotation.z = side * -1.1;
+    cheekSpike.rotation.x = -0.35;
+
+    headPivot.add(eye, pupil, horn, cheekSpike);
+  }
+
+  // 4 Patas dracônicas articuladas com garras (pousam perfeitamente no chão y = 0)
+  const legConfigs: Array<{ x: number; z: number; corner: number }> = [
+    { x: -0.054, z: 0.082, corner: 0 },
+    { x: 0.054, z: 0.082, corner: 1 },
+    { x: -0.058, z: -0.072, corner: 2 },
+    { x: 0.058, z: -0.072, corner: 3 },
+  ];
+
+  for (const cfg of legConfigs) {
+    const legPivot = new THREE.Group();
+    legPivot.userData.isBlackDragonLeg = cfg.corner;
+    legPivot.position.set(cfg.x, 0.165, cfg.z);
+
+    const upperLeg = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.024, 0.017, 0.138, 12),
+      scaleMat
+    );
+    upperLeg.position.y = -0.072;
+    upperLeg.castShadow = true;
+
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 10), scaleMat);
+    paw.scale.set(1.02, 0.65, 1.32);
+    paw.position.set(0, -0.15, 0.012);
+    paw.castShadow = true;
+
+    legPivot.add(upperLeg, paw);
+    for (let c = -1; c <= 1; c++) {
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.0045, 0.022, 6), clawMat);
+      claw.rotation.x = Math.PI * 0.44;
+      claw.position.set(c * 0.011, -0.155, 0.042);
+      legPivot.add(claw);
+    }
+
+    bodyRoot.add(legPivot);
+  }
+
+  // Cauda dracônica articulada com ponta em diamante negro/vermelho
+  const tailPivot = new THREE.Group();
+  tailPivot.userData.isBlackDragonTail = true;
+  tailPivot.position.set(0, 0.21, -0.125);
+  bodyRoot.add(tailPivot);
+
+  for (let i = 0; i < 6; i++) {
+    const radius = 0.024 - i * 0.0026;
+    const seg = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.85, radius, 0.048, 10),
+      scaleMat
+    );
+    seg.rotation.x = -Math.PI * 0.42 - i * 0.04;
+    seg.position.set(0, -i * 0.012, -0.022 - i * 0.038);
+    tailPivot.add(seg);
+  }
+  const tailSpade = new THREE.Mesh(new THREE.OctahedronGeometry(0.02, 0), redDiamondMat);
+  tailSpade.scale.set(0.85, 0.45, 1.5);
+  tailSpade.position.set(0, -0.072, -0.25);
+  tailPivot.add(tailSpade);
+
+  // Asas dracônicas negras recortadas com diamantes vermelhos nas pontas de cada asa
+  const wingShape = new THREE.Shape();
+  wingShape.moveTo(0, 0);
+  wingShape.lineTo(0.14, 0.14);
+  wingShape.lineTo(0.35, 0.16);
+  wingShape.quadraticCurveTo(0.28, 0.05, 0.31, -0.02);
+  wingShape.quadraticCurveTo(0.21, 0.01, 0.2, -0.07);
+  wingShape.quadraticCurveTo(0.12, -0.02, 0.09, -0.08);
+  wingShape.quadraticCurveTo(0.04, -0.03, 0, -0.05);
+  wingShape.closePath();
+  const wingGeo = new THREE.ShapeGeometry(wingShape);
+
+  for (const side of [-1, 1]) {
+    const wingPivot = new THREE.Group();
+    wingPivot.userData.isBlackDragonWing = side;
+    wingPivot.position.set(side * 0.042, 0.255, 0.02);
+
+    const wingMembrane = new THREE.Mesh(wingGeo, wingMembraneMat);
+    if (side === -1) {
+      wingMembrane.scale.x = -1;
+    }
+    wingMembrane.rotation.x = -0.24;
+    wingMembrane.castShadow = true;
+
+    // Armação óssea dracônica
+    const innerSpar = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0045, 0.195, 8), scaleMat);
+    innerSpar.position.set(side * 0.07, 0.068, 0.016);
+    innerSpar.rotation.z = side * -Math.PI * 0.25;
+
+    const outerSpar = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.003, 0.21, 8), scaleMat);
+    outerSpar.position.set(side * 0.245, 0.145, 0.035);
+    outerSpar.rotation.z = side * -Math.PI * 0.47;
+
+    // Diamante vermelho brilhante incrustado na ponta principal da asa
+    const tipDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), redDiamondMat);
+    tipDiamond.scale.set(0.88, 1.32, 0.72);
+    tipDiamond.position.set(side * 0.355, 0.155, 0.038);
+    tipDiamond.rotation.z = side * -0.45;
+    tipDiamond.userData.isBlackDragonWingDiamond = side;
+
+    // Diamante vermelho secundário na segunda ponta da asa
+    const midDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.017, 0), redDiamondMat);
+    midDiamond.scale.set(0.85, 1.25, 0.72);
+    midDiamond.position.set(side * 0.31, -0.018, -0.004);
+    midDiamond.rotation.z = side * -0.8;
+
+    wingPivot.add(wingMembrane, innerSpar, outerSpar, tipDiamond, midDiamond);
+    bodyRoot.add(wingPivot);
+  }
+
+  return dragon;
+}
+
 function buildWhiteTiger3DGroup(
   item: ClothingItem,
   mat: THREE.Material,
@@ -2852,9 +3097,29 @@ function buildWhiteTiger3DGroup(
 }
 
 /**
- * Anima mascotes voadores e terrestres (Dragãozinho e Tigre Branco Lendário) sem alocações por frame.
+ * Anima mascotes voadores e terrestres (Dragãozinho, Dragão Negro Eclipse e Tigre Branco Lendário) sem alocações por frame.
  */
+function smoothstepRange(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 export function animateAvatarCompanions(root: THREE.Object3D, timeSec: number): void {
+  // Ciclo contínuo de 14s para o Dragão Negro Eclipse:
+  // 0.0..4.6s: voa ao lado do avatar | 4.6..6.4s: pousa suavemente | 6.4..11.2s: patas no chão olhando p/ os lados | 11.2..13.0s: levanta voo | 13.0..14.0s: voo estável
+  const bdCycle = timeSec % 14.0;
+  let bdFlightWeight = 1.0;
+  if (bdCycle >= 4.6 && bdCycle < 6.4) {
+    bdFlightWeight = 1.0 - smoothstepRange(4.6, 6.4, bdCycle);
+  } else if (bdCycle >= 6.4 && bdCycle < 11.2) {
+    bdFlightWeight = 0.0;
+  } else if (bdCycle >= 11.2 && bdCycle < 13.0) {
+    bdFlightWeight = smoothstepRange(11.2, 13.0, bdCycle);
+  }
+  const bdGroundWeight = 1.0 - bdFlightWeight;
+  const bdLookEnvelope =
+    smoothstepRange(6.45, 7.05, bdCycle) * (1.0 - smoothstepRange(10.55, 11.15, bdCycle));
+
   root.traverse((obj) => {
     if (obj.userData?.isFlyingCompanion) {
       const bx = typeof obj.userData.baseX === 'number' ? obj.userData.baseX : 0.34;
@@ -2872,6 +3137,43 @@ export function animateAvatarCompanions(root: THREE.Object3D, timeSec: number): 
       const flap = Math.sin(timeSec * 11.5) * 0.62;
       obj.rotation.z = side * flap;
       obj.rotation.y = side * Math.cos(timeSec * 11.5) * 0.18;
+    } else if (obj.userData?.isBlackDragonCompanion) {
+      const bx = typeof obj.userData.baseX === 'number' ? obj.userData.baseX : 0.62;
+      const bz = typeof obj.userData.baseZ === 'number' ? obj.userData.baseZ : 0.14;
+      const hoverY = 0.92 + Math.sin(timeSec * 2.4) * 0.045;
+      obj.position.set(
+        bx + Math.sin(timeSec * 1.35) * 0.045 * bdFlightWeight,
+        hoverY * bdFlightWeight,
+        bz + Math.cos(timeSec * 1.15) * 0.035 * bdFlightWeight,
+      );
+      obj.rotation.y = -0.22 + Math.sin(timeSec * 1.1) * 0.09 * bdFlightWeight;
+      obj.rotation.z = Math.sin(timeSec * 2.1) * 0.055 * bdFlightWeight;
+      obj.rotation.x = 0.06 * bdFlightWeight;
+    } else if (obj.userData?.isBlackDragonBodyRoot) {
+      obj.position.y = Math.sin(timeSec * 2.6) * 0.004 * bdGroundWeight;
+    } else if (typeof obj.userData?.isBlackDragonWing === 'number') {
+      const side = obj.userData.isBlackDragonWing as number;
+      const flyFlapZ = side * Math.sin(timeSec * 7.8) * 0.54;
+      const flySweepY = side * Math.cos(timeSec * 7.8) * 0.14;
+      const restFoldZ = side * (-0.36 + Math.sin(timeSec * 2.6) * 0.03);
+      const restFoldY = side * -0.42;
+      obj.rotation.z = bdFlightWeight * flyFlapZ + bdGroundWeight * restFoldZ;
+      obj.rotation.y = bdFlightWeight * flySweepY + bdGroundWeight * restFoldY;
+    } else if (obj.userData?.isBlackDragonHead) {
+      const lookYaw = Math.sin((bdCycle - 6.6) * 1.75) * 0.62 * bdLookEnvelope;
+      const lookRoll = Math.sin((bdCycle - 6.6) * 1.75) * 0.1 * bdLookEnvelope;
+      const airYaw = Math.sin(timeSec * 1.6) * 0.08 * bdFlightWeight;
+      obj.rotation.y = airYaw + lookYaw;
+      obj.rotation.z = lookRoll;
+      obj.rotation.x = Math.sin(timeSec * 2.6) * 0.035 * bdGroundWeight;
+    } else if (typeof obj.userData?.isBlackDragonLeg === 'number') {
+      obj.rotation.x = 0.68 * bdFlightWeight;
+    } else if (obj.userData?.isBlackDragonTail) {
+      obj.rotation.y = Math.sin(timeSec * 2.8) * 0.24;
+      obj.rotation.x = -0.06 + Math.cos(timeSec * 2.2) * 0.06;
+    } else if (obj.userData?.isBlackDragonWingDiamond) {
+      const shimmer = 1.0 + Math.sin(timeSec * 4.8) * 0.08;
+      obj.scale.set(0.88 * shimmer, 1.32 * shimmer, 0.72 * shimmer);
     } else if (obj.userData?.isWalkingCompanion) {
       const r = typeof obj.userData.orbitRadius === 'number' ? obj.userData.orbitRadius : 0.62;
       const speed = typeof obj.userData.orbitSpeed === 'number' ? obj.userData.orbitSpeed : 0.88;
@@ -3022,6 +3324,12 @@ export function buildStandaloneItem3D(
       dragon.scale.setScalar(1.45);
       dragon.rotation.y = 0.35;
       grp.add(dragon);
+    } else if (sil === 'acc_black_dragon') {
+      const blackDragon = buildBlackEclipseDragon3DGroup(item, mat, secMat, trimMat);
+      blackDragon.scale.setScalar(1.1);
+      blackDragon.position.y = -0.18;
+      blackDragon.rotation.y = 0.42;
+      grp.add(blackDragon);
     } else if (sil === 'acc_white_tiger') {
       const tiger = buildWhiteTiger3DGroup(item, mat, secMat, trimMat);
       tiger.scale.setScalar(1.3);

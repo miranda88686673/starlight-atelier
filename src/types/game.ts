@@ -8,7 +8,7 @@ export type GameTab =
   | 'medoll'
   | 'mercado'
   | 'starplaza'
-  | 'suite'
+  | 'minhas_salas'
   | 'salas'
   | 'noticias'
   | 'vip_loja'
@@ -95,6 +95,7 @@ export type Garment3DSilhouette =
   | 'acc_scepter'
   | 'acc_eyepatch'
   | 'acc_dragon'
+  | 'acc_black_dragon'
   | 'acc_white_tiger'
   | 'acc_wings';
 
@@ -581,6 +582,8 @@ export type FurnitureTemplateId =
   | 'tpl_mesa'
   | 'tpl_decoracao'
   | 'tpl_dj'
+  | 'tpl_jukebox'
+  | 'tpl_caixa_som'
   | 'tpl_pista'
   | 'tpl_bar'
   | 'tpl_banqueta'
@@ -690,10 +693,11 @@ export interface SuiteAvatarPosition {
 
 export interface SuiteLayoutState {
   theme: SuiteThemeId;
-  /** ID opcional de papel de parede adquirido na Starplaza aplicado à Suíte */
+  /** ID opcional de papel de parede adquirido na Starplaza aplicado ao quarto pessoal */
   wallpaperId?: string;
   items: PlacedFurniture[];
   avatarPos?: SuiteAvatarPosition;
+  djTrack?: RoomDjTrack;
   lastSavedAt: string;
 }
 
@@ -845,6 +849,12 @@ export interface PlayerProgressState {
   avatarDisplayMode: AvatarDisplayMode;
   /** Banner animado exibido acima e por trás do avatar e informações da conta */
   profileBanner?: ProfileBannerConfig;
+  /** Imagem de plano de fundo personalizada atrás do avatar 3D em tempo real */
+  profileAvatarBgUrl?: string;
+  /** Histórico persistido de participação como Suporte Oficial em salas oficiais */
+  hasBeenOfficialSupport?: boolean;
+  /** Histórico persistido de participação na Staff oficial do jogo */
+  hasBeenOfficialStaff?: boolean;
   /** Biografia / Recado livre exibido e editado na aba Meu Perfil */
   bio: string;
   /** Status de presença em tempo real (Online / Ausente / Offline) */
@@ -861,6 +871,40 @@ export interface PlayerProgressState {
   faceCustomization?: AvatarFaceCustomization;
   achievementsUnlocked?: string[];
   achievementProgress?: Record<string, number>;
+  /** Animações de dança/gesto desbloqueadas na Starplaza */
+  ownedAnimationIds?: string[];
+  /** Dança/animação atualmente ativa no avatar */
+  activeDanceId?: DanceAnimationId;
+}
+
+export type DanceAnimationId =
+  | 'anim_aceno_amigavel'
+  | 'anim_groove_urbano'
+  | 'anim_samba_latino'
+  | 'anim_pop_kpop'
+  | 'anim_moonwalk_retro'
+  | 'anim_breakdance_power'
+  | 'anim_disco_fever'
+  | 'anim_passarela_diamante'
+  | 'anim_vogue_imperial'
+  | 'anim_bale_real'
+  | 'anim_ascensao_celestial'
+  | 'anim_ritual_sombrio';
+
+export type AvatarMoveMode = 'idle' | 'walk' | 'run' | 'jump' | 'sit' | 'dance';
+
+export interface DanceAnimationDef {
+  id: DanceAnimationId;
+  name: string;
+  subtitle: string;
+  category: 'Social' | 'Street & Pop' | 'Festa & Clube' | 'VIP Passarela' | 'Lendária';
+  bpm: number;
+  price: number;
+  starter?: boolean;
+  isVipOnly?: boolean;
+  isLegendary?: boolean;
+  accentColor: string;
+  badgeLabel?: string;
 }
 
 export interface AchievementDef {
@@ -979,11 +1023,77 @@ export interface RoomDjTrack {
   queue?: RoomDjQueuedTrack[];
 }
 
+export const MAIN_LOBBY_DEFAULT_DJ_TRACK: Omit<RoomDjTrack, 'startedAt'> = {
+  videoId: 'mPiChtuPzqM',
+  youtubeUrl: 'https://youtu.be/mPiChtuPzqM?list=RDmPiChtuPzqM',
+  title: 'No Words, Just Desire 🖤 | Sensual Deep House Mix | After Dark Romance',
+  addedBy: 'Nocturne Vale Club',
+  isPlaying: true,
+  queue: [],
+};
+
+export function isMusicFurnitureDef(
+  def?: Pick<FurnitureDef, 'id' | 'templateId' | 'name'> | null,
+): boolean {
+  if (!def) return false;
+  if (
+    def.templateId === 'tpl_dj' ||
+    def.templateId === 'tpl_jukebox' ||
+    def.templateId === 'tpl_caixa_som'
+  ) {
+    return true;
+  }
+  const id = (def.id || '').toLowerCase();
+  const name = (def.name || '').toLowerCase();
+  return (
+    id.includes('cabine_dj') ||
+    id.includes('jukebox') ||
+    id.includes('vitrola') ||
+    id.includes('caixa_som') ||
+    name.includes('cabine de dj') ||
+    name.includes('jukebox') ||
+    name.includes('vitrola') ||
+    name.includes('caixa de som') ||
+    name.includes('toca-discos')
+  );
+}
+
+export function isMusicRoomProp(
+  prop?: Pick<RoomInteractiveProp, 'id' | 'templateId' | 'isMusicPlayer' | 'label' | 'furnitureId'> | null,
+): boolean {
+  if (!prop) return false;
+  if (prop.isMusicPlayer) return true;
+  if (
+    prop.templateId === 'tpl_dj' ||
+    prop.templateId === 'tpl_jukebox' ||
+    prop.templateId === 'tpl_caixa_som'
+  ) {
+    return true;
+  }
+  const fid = (prop.furnitureId || '').toLowerCase();
+  const lbl = (prop.label || '').toLowerCase();
+  return (
+    fid.includes('cabine_dj') ||
+    fid.includes('jukebox') ||
+    fid.includes('vitrola') ||
+    fid.includes('caixa_som') ||
+    lbl.includes('cabine de dj') ||
+    lbl.includes('jukebox') ||
+    lbl.includes('vitrola') ||
+    lbl.includes('caixa de som')
+  );
+}
+
 /** Mobília interativa e obstáculos de colisão em salas 2D */
 export interface RoomInteractiveProp {
   id: string;
   kind: 'chair' | 'sofa' | 'table' | 'decor';
   label: string;
+  /** ID do móvel no catálogo e template 3D associado */
+  furnitureId?: string;
+  templateId?: FurnitureTemplateId;
+  /** Indica se o móvel reproduz música conectada ao YouTube */
+  isMusicPlayer?: boolean;
   /** Coordenadas percentuais (0..100) no palco da sala */
   x: number;
   y: number;
@@ -1060,6 +1170,12 @@ export interface RoomAvatarPresence {
   y: number;
   facing: 'left' | 'right';
   isSeated?: boolean;
+  /** Modo atual de movimentação/ação ultra sincronizado em tempo real */
+  moveMode?: AvatarMoveMode;
+  /** Dança atualmente sendo executada pelo avatar na sala */
+  activeDanceId?: DanceAnimationId;
+  /** Timestamp do último pulo para sincronizar arco 3D entre jogadores */
+  lastJumpAt?: number;
   equipped: EquippedOutfit;
   skinTone: SkinToneId;
   avatarGender: AvatarGender;
@@ -1139,6 +1255,23 @@ export interface NewsPost {
   featuredItemIds?: string[];
 }
 
+export type EventTrophyVisualVariant =
+  | 'diamond_cup'
+  | 'crimson_stars'
+  | 'emerald_crystal'
+  | 'gold_crown'
+  | 'neon_star';
+
+export interface EventTrophyAward {
+  id: string;
+  title: string;
+  eventName: string;
+  description: string;
+  visualVariant: EventTrophyVisualVariant;
+  awardedBy: string;
+  awardedAt: number;
+}
+
 /** Estado compartilhado da sala e moderação (aplicado a todos os perfis) */
 export interface WorldModerationState {
   catalogSchemaVersion?: number;
@@ -1151,6 +1284,8 @@ export interface WorldModerationState {
   soldOutItemIds?: string[];
   /** Timestamp real (ms) do lançamento de itens lendários na Starplaza (duração de 24h reais) */
   legendaryLaunchTimestamps?: Record<string, number>;
+  /** Troféus de eventos oficiais concedidos pela Staff indexados por username normalizado */
+  awardedEventTrophies?: Record<string, EventTrophyAward[]>;
   /** Peças de vestuário adicionadas pelo Designer Global ou Ateliê de Criação do Admin */
   customClothingCatalog?: ClothingItem[];
   /** Móveis adicionados pelo Designer Global ou Ateliê de Criação do Admin */

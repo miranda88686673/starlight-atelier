@@ -592,7 +592,7 @@ export async function syncRoomDjStateToFirestore(
 
 export function subscribeRoomDjStateFromFirestore(
   roomId: RoomId,
-  onTrack: (track: RoomDjTrack | null) => void,
+  onTrack: (track: RoomDjTrack | null, meta?: { docExists: boolean }) => void,
 ): Unsubscribe {
   const safeRoomId = sanitizeId(roomId || 'lounge_party', 'lounge').slice(0, 64);
   const djDocRef = doc(db, 'rooms', safeRoomId, 'dj', 'current');
@@ -603,26 +603,29 @@ export function subscribeRoomDjStateFromFirestore(
     { includeMetadataChanges: true },
     (snap) => {
       if (!snap.exists()) {
-        onTrack(null);
+        onTrack(null, { docExists: false });
         return;
       }
       const d = snap.data({ serverTimestamps: 'estimate' });
       const videoId = typeof d.videoId === 'string' ? d.videoId.trim() : '';
       if (!videoId || d.isPlaying === false) {
-        onTrack(null);
+        onTrack(null, { docExists: true });
         return;
       }
       const startedAt = resolveFirestoreTimestampMs(d.startedAt);
       const queue = Array.isArray(d.queue) ? (d.queue as RoomDjQueuedTrack[]) : [];
-      onTrack({
-        videoId,
-        youtubeUrl: typeof d.youtubeUrl === 'string' ? d.youtubeUrl : `https://www.youtube.com/watch?v=${videoId}`,
-        title: typeof d.title === 'string' ? d.title : 'Música DJ',
-        addedBy: typeof d.addedBy === 'string' ? d.addedBy : 'DJ',
-        startedAt,
-        isPlaying: Boolean(d.isPlaying),
-        queue,
-      });
+      onTrack(
+        {
+          videoId,
+          youtubeUrl: typeof d.youtubeUrl === 'string' ? d.youtubeUrl : `https://www.youtube.com/watch?v=${videoId}`,
+          title: typeof d.title === 'string' ? d.title : 'Música DJ',
+          addedBy: typeof d.addedBy === 'string' ? d.addedBy : 'DJ',
+          startedAt,
+          isPlaying: Boolean(d.isPlaying),
+          queue,
+        },
+        { docExists: true },
+      );
     },
     (error) => {
       handleFirestoreError(error, OperationType.GET, path);

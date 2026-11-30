@@ -141,6 +141,79 @@ export function buildFurniture3D(def: FurnitureDef): THREE.Group {
       disc.position.set(side, 0.97, 0);
       grp.add(disc);
     }
+  } else if (tpl === 'tpl_jukebox') {
+    const neonMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(accent),
+      emissive: new THREE.Color(accent),
+      emissiveIntensity: 0.95,
+      roughness: 0.2,
+    });
+    const basePlinth = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.56), woodMat);
+    basePlinth.position.y = 0.07;
+    basePlinth.castShadow = true;
+    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.96, 0.48), upholsteryMat);
+    cabinet.position.y = 0.62;
+    cabinet.castShadow = true;
+    const archTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, 0.48, 22, 1, false, 0, Math.PI),
+      upholsteryMat,
+    );
+    archTop.rotation.x = Math.PI / 2;
+    archTop.rotation.z = Math.PI / 2;
+    archTop.position.set(0, 1.1, 0);
+    const archNeon = new THREE.Mesh(
+      new THREE.TorusGeometry(0.43, 0.032, 10, 24, Math.PI),
+      neonMat,
+    );
+    archNeon.position.set(0, 1.1, 0.25);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.46, 0.04), metalMat);
+    grille.position.set(0, 0.45, 0.24);
+    const displayPanel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.54, 0.28, 0.05),
+      new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        emissive: new THREE.Color(accent),
+        emissiveIntensity: 0.45,
+        roughness: 0.15,
+      }),
+    );
+    displayPanel.position.set(0, 0.98, 0.24);
+    const vinylDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.12, 0.02, 18),
+      metalMat,
+    );
+    vinylDisc.rotation.x = Math.PI / 2;
+    vinylDisc.position.set(0, 1.16, 0.26);
+    grp.add(basePlinth, cabinet, archTop, archNeon, grille, displayPanel, vinylDisc);
+  } else if (tpl === 'tpl_caixa_som') {
+    const glowRingMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(accent),
+      emissive: new THREE.Color(accent),
+      emissiveIntensity: 0.85,
+      roughness: 0.22,
+    });
+    const consoleCabinet = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.72, 0.48), woodMat);
+    consoleCabinet.position.y = 0.38;
+    consoleCabinet.castShadow = true;
+    const turntableBase = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.06, 0.4), upholsteryMat);
+    turntableBase.position.y = 0.77;
+    const platter = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.025, 20), metalMat);
+    platter.position.set(-0.1, 0.81, 0);
+    const tonearm = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.025, 0.22), metalMat);
+    tonearm.position.set(0.18, 0.82, -0.02);
+    tonearm.rotation.y = 0.32;
+    grp.add(consoleCabinet, turntableBase, platter, tonearm);
+
+    for (const side of [-0.62, 0.62]) {
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.96, 0.36), upholsteryMat);
+      tower.position.set(side, 0.48, 0);
+      tower.castShadow = true;
+      const woofer = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.016, 8, 20), glowRingMat);
+      woofer.position.set(side, 0.34, 0.19);
+      const tweeter = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.012, 8, 18), metalMat);
+      tweeter.position.set(side, 0.72, 0.19);
+      grp.add(tower, woofer, tweeter);
+    }
   } else if (tpl === 'tpl_pista') {
     const tile = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, w * 0.8), upholsteryMat);
     tile.position.y = 0.025;

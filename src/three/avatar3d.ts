@@ -1,10 +1,22 @@
 import * as THREE from 'three';
-import type { AvatarFaceCustomization, AvatarGender, SkinToneId } from '../types/game';
+import type {
+  AvatarFaceCustomization,
+  AvatarGender,
+  DanceAnimationId,
+  SkinToneId,
+} from '../types/game';
 import { DEFAULT_FACE_CUSTOMIZATION } from '../types/game';
 import { SKIN_TONES } from '../data/catalog';
 import { getIrisCanvasTexture, getRadialShadowTexture } from './studioEngine';
 
-export type Avatar3DPose = 'idle' | 'walk' | 'runway' | 'sit';
+export type Avatar3DPose =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'jump'
+  | 'runway'
+  | 'sit'
+  | DanceAnimationId;
 
 export interface AvatarRigMetrics {
   gender: AvatarGender;
@@ -1130,8 +1142,508 @@ function computeEyeBlinkFactor(timeSec: number, phaseOffset: number): number {
   return Math.pow(blink, 0.82);
 }
 
+interface JointPoseState {
+  initialized: boolean;
+  lastTimeSec: number;
+  bodyY: number;
+  pelvisX: number;
+  pelvisY: number;
+  pelvisZ: number;
+  torsoX: number;
+  torsoY: number;
+  torsoZ: number;
+  headX: number;
+  headY: number;
+  headZ: number;
+  lThighX: number;
+  lThighZ: number;
+  rThighX: number;
+  rThighZ: number;
+  lCalfX: number;
+  rCalfX: number;
+  lArmX: number;
+  lArmY: number;
+  lArmZ: number;
+  rArmX: number;
+  rArmY: number;
+  rArmZ: number;
+  lForeX: number;
+  lForeZ: number;
+  rForeX: number;
+  rForeZ: number;
+}
+
+const rigAnimStates = new WeakMap<Avatar3DRig, JointPoseState>();
+
+// Objeto scratch pré-alocado para metas de articulação (zero alocações por frame)
+const _tgt: JointPoseState = {
+  initialized: true,
+  lastTimeSec: 0,
+  bodyY: 0,
+  pelvisX: 0,
+  pelvisY: 0,
+  pelvisZ: 0,
+  torsoX: 0,
+  torsoY: 0,
+  torsoZ: 0,
+  headX: 0,
+  headY: 0,
+  headZ: 0,
+  lThighX: 0,
+  lThighZ: 0,
+  rThighX: 0,
+  rThighZ: 0,
+  lCalfX: 0,
+  rCalfX: 0,
+  lArmX: 0,
+  lArmY: 0,
+  lArmZ: 0,
+  rArmX: 0,
+  rArmY: 0,
+  rArmZ: 0,
+  lForeX: -0.08,
+  lForeZ: 0,
+  rForeX: -0.08,
+  rForeZ: 0,
+};
+
+function resetScratchTargets(restArmZ: number, isMale: boolean): void {
+  _tgt.bodyY = 0;
+  _tgt.pelvisX = 0;
+  _tgt.pelvisY = 0;
+  _tgt.pelvisZ = 0;
+  _tgt.torsoX = 0;
+  _tgt.torsoY = 0;
+  _tgt.torsoZ = 0;
+  _tgt.headX = 0;
+  _tgt.headY = 0;
+  _tgt.headZ = 0;
+  _tgt.lThighX = 0;
+  _tgt.lThighZ = isMale ? -0.025 : -0.015;
+  _tgt.rThighX = 0;
+  _tgt.rThighZ = isMale ? 0.025 : 0.015;
+  _tgt.lCalfX = 0;
+  _tgt.rCalfX = 0;
+  _tgt.lArmX = 0;
+  _tgt.lArmY = 0;
+  _tgt.lArmZ = -restArmZ;
+  _tgt.rArmX = 0;
+  _tgt.rArmY = 0;
+  _tgt.rArmZ = restArmZ;
+  _tgt.lForeX = -0.08;
+  _tgt.lForeZ = 0;
+  _tgt.rForeX = -0.08;
+  _tgt.rForeZ = 0;
+}
+
+function getOrCreateRigAnimState(rig: Avatar3DRig): JointPoseState {
+  let st = rigAnimStates.get(rig);
+  if (!st) {
+    st = { ..._tgt, initialized: false, lastTimeSec: 0 };
+    rigAnimStates.set(rig, st);
+  }
+  return st;
+}
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.0001, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 /**
- * Atualiza articulações do esqueleto 3D + animação contínua de piscar os olhos sem alocações por frame.
+ * Calcula pose dinâmica quando o avatar está parado ('idle') alternando entre 6 atitudes
+ * naturais (contrapposto mão na cintura, olhar curioso, checar relógio, alongamento,
+ * braços cruzados confiantes e balanço sutil) com transição suave e fase individual.
+ */
+function applyDynamicIdleTargets(
+  timeSec: number,
+  phaseSeed: number,
+  restArmZ: number,
+  isMale: boolean,
+  breathe: number,
+): void {
+  const localTime = timeSec + phaseSeed * 2.3;
+  const poseDuration = 4.6;
+  const totalPoses = 6;
+  const cyclePos = localTime / poseDuration;
+  const poseIdx = Math.floor(cyclePos) % totalPoses;
+  const u = cyclePos - Math.floor(cyclePos); // [0..1)
+
+  // Envelope suave de entrada e saída dentro da janela de 4.6s (0..0.18 fade-in, 0.82..1 fade-out)
+  const blend = smoothstep01(0, 0.2, u) * (1 - smoothstep01(0.8, 1, u));
+
+  // Base orgânica contínua de respiração
+  _tgt.torsoX = breathe * 0.45;
+  _tgt.lArmZ = -restArmZ - breathe * 0.5;
+  _tgt.rArmZ = restArmZ + breathe * 0.5;
+  _tgt.headY = Math.sin(localTime * 0.65) * 0.05;
+
+  if (poseIdx === 0) {
+    // 1. Relaxado atento com leve contrapposto e olhar suave
+    _tgt.pelvisZ = 0.03 * blend;
+    _tgt.torsoZ = -0.024 * blend;
+    _tgt.headY += Math.sin(u * Math.PI * 2) * 0.14 * blend;
+    _tgt.headZ = 0.03 * Math.sin(u * Math.PI) * blend;
+    _tgt.rThighX = -0.08 * blend;
+    _tgt.rCalfX = 0.12 * blend;
+  } else if (poseIdx === 1) {
+    // 2. Mão na cintura estilosa + peso apoiado em uma perna
+    _tgt.pelvisZ = -0.055 * blend;
+    _tgt.torsoZ = 0.04 * blend;
+    _tgt.torsoY = -0.08 * blend;
+    _tgt.headY = 0.12 * blend;
+    _tgt.headZ = -0.045 * blend;
+    _tgt.lThighX = -0.11 * blend;
+    _tgt.lCalfX = 0.16 * blend;
+    _tgt.lArmZ = THREE.MathUtils.lerp(-restArmZ, -0.58, blend);
+    _tgt.lArmX = 0.06 * blend;
+    _tgt.lForeZ = 0.92 * blend;
+    _tgt.lForeX = -0.52 * blend;
+    _tgt.rArmZ = restArmZ + 0.08 * blend;
+  } else if (poseIdx === 2) {
+    // 3. Olhando ao redor com curiosidade
+    const glance = Math.sin(u * Math.PI * 2 - 0.5);
+    _tgt.torsoY = glance * 0.16 * blend;
+    _tgt.headY = glance * 0.34 * blend;
+    _tgt.headX = -0.06 * Math.sin(u * Math.PI) * blend;
+    _tgt.lArmX = -0.09 * Math.sin(u * Math.PI) * blend;
+    _tgt.rArmX = 0.07 * Math.sin(u * Math.PI) * blend;
+    _tgt.rForeX = -0.22 * blend;
+  } else if (poseIdx === 3) {
+    // 4. Olhar rápido no pulso / relógio ou pensar no queixo
+    _tgt.torsoY = 0.07 * blend;
+    _tgt.headX = 0.18 * blend;
+    _tgt.headY = -0.14 * blend;
+    _tgt.lArmX = -0.62 * blend;
+    _tgt.lArmZ = THREE.MathUtils.lerp(-restArmZ, 0.18, blend);
+    _tgt.lForeX = -1.18 * blend;
+    _tgt.lForeZ = 0.42 * blend;
+    _tgt.rArmZ = restArmZ + 0.05 * blend;
+    _tgt.rThighZ = (isMale ? 0.04 : 0.03) * blend;
+  } else if (poseIdx === 4) {
+    // 5. Braços levemente cruzados / postura confiante de passarela
+    _tgt.pelvisZ = 0.04 * blend;
+    _tgt.torsoX = -0.03 * blend;
+    _tgt.headY = -0.09 * Math.sin(u * Math.PI) * blend;
+    _tgt.headZ = 0.035 * blend;
+    _tgt.lArmX = -0.42 * blend;
+    _tgt.rArmX = -0.46 * blend;
+    _tgt.lArmZ = THREE.MathUtils.lerp(-restArmZ, 0.18, blend);
+    _tgt.rArmZ = THREE.MathUtils.lerp(restArmZ, -0.18, blend);
+    _tgt.lForeX = -0.82 * blend;
+    _tgt.rForeX = -0.88 * blend;
+    _tgt.lForeZ = 0.65 * blend;
+    _tgt.rForeZ = -0.65 * blend;
+    _tgt.rThighX = -0.09 * blend;
+    _tgt.rCalfX = 0.14 * blend;
+  } else {
+    // 6. Alongamento sutil dos ombros + batida leve de pé
+    const stretch = Math.sin(u * Math.PI);
+    const footTap = Math.max(0, Math.sin(u * Math.PI * 6));
+    _tgt.bodyY = stretch * 0.018 * blend;
+    _tgt.torsoX = -0.07 * stretch * blend;
+    _tgt.headX = -0.08 * stretch * blend;
+    _tgt.lArmZ = THREE.MathUtils.lerp(-restArmZ, -0.42, stretch * blend);
+    _tgt.rArmZ = THREE.MathUtils.lerp(restArmZ, 0.42, stretch * blend);
+    _tgt.lArmX = 0.16 * stretch * blend;
+    _tgt.rArmX = 0.16 * stretch * blend;
+    _tgt.rThighX = -0.08 * footTap * blend;
+    _tgt.rCalfX = 0.14 * footTap * blend;
+  }
+}
+
+/**
+ * Coreografias procedurais 3D completas para as 12 animações de dança da Starplaza.
+ */
+function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ: number): void {
+  if (danceId === 'anim_aceno_amigavel') {
+    const wave = Math.sin(timeSec * 8.4);
+    const sway = Math.sin(timeSec * 2.8);
+    _tgt.bodyY = Math.abs(Math.sin(timeSec * 2.8)) * 0.025;
+    _tgt.pelvisZ = sway * 0.05;
+    _tgt.torsoZ = -sway * 0.04;
+    _tgt.headZ = 0.11 + sway * 0.05;
+    _tgt.headY = sway * 0.12;
+    // Braço direito erguido acenando com energia
+    _tgt.rArmZ = 2.38 + wave * 0.24;
+    _tgt.rArmX = -0.25;
+    _tgt.rForeX = -0.35;
+    _tgt.rForeZ = wave * 0.48;
+    // Mão esquerda na cintura
+    _tgt.lArmZ = -0.52;
+    _tgt.lForeZ = 0.85;
+    _tgt.lForeX = -0.45;
+    _tgt.rThighX = -0.08;
+    _tgt.rCalfX = 0.14;
+  } else if (danceId === 'anim_groove_urbano') {
+    const beat = timeSec * 7.2;
+    const bounce = Math.abs(Math.sin(beat));
+    const sway = Math.sin(beat * 0.5);
+    _tgt.bodyY = -0.06 + bounce * 0.07;
+    _tgt.pelvisZ = sway * 0.09;
+    _tgt.torsoY = sway * 0.22;
+    _tgt.torsoX = 0.08 + bounce * 0.07;
+    _tgt.headX = 0.12 * Math.sin(beat) + 0.05;
+    _tgt.lThighX = -0.24 - bounce * 0.12;
+    _tgt.rThighX = -0.24 - bounce * 0.12;
+    _tgt.lCalfX = 0.36 + bounce * 0.16;
+    _tgt.rCalfX = 0.36 + bounce * 0.16;
+    _tgt.lArmX = -0.55 + Math.sin(beat) * 0.28;
+    _tgt.rArmX = -0.55 - Math.sin(beat) * 0.28;
+    _tgt.lArmZ = -restArmZ - 0.28;
+    _tgt.rArmZ = restArmZ + 0.28;
+    _tgt.lForeX = -1.05 + Math.cos(beat) * 0.24;
+    _tgt.rForeX = -1.05 - Math.cos(beat) * 0.24;
+  } else if (danceId === 'anim_samba_latino') {
+    const p = timeSec * 8.4;
+    const hip8 = Math.sin(p);
+    const step = Math.sin(p * 0.5);
+    _tgt.bodyY = Math.abs(Math.sin(p)) * 0.045;
+    _tgt.pelvisZ = hip8 * 0.16;
+    _tgt.pelvisY = Math.cos(p) * 0.22;
+    _tgt.torsoZ = -hip8 * 0.08;
+    _tgt.torsoY = -Math.cos(p) * 0.16;
+    _tgt.headY = Math.cos(p * 0.5) * 0.14;
+    _tgt.lThighX = Math.max(0, step) * -0.42;
+    _tgt.rThighX = Math.max(0, -step) * -0.42;
+    _tgt.lCalfX = Math.max(0, step) * 0.65;
+    _tgt.rCalfX = Math.max(0, -step) * 0.65;
+    _tgt.lArmZ = -0.82 - Math.sin(p) * 0.28;
+    _tgt.rArmZ = 0.82 + Math.sin(p) * 0.28;
+    _tgt.lArmX = -0.42;
+    _tgt.rArmX = -0.42;
+    _tgt.lForeX = -0.95;
+    _tgt.rForeX = -0.95;
+    _tgt.lForeZ = 0.32;
+    _tgt.rForeZ = -0.32;
+  } else if (danceId === 'anim_pop_kpop') {
+    const p = timeSec * 8.2;
+    const bar = Math.floor((timeSec * 1.1) % 4);
+    const snap = Math.sin(p);
+    _tgt.bodyY = Math.abs(Math.cos(p)) * 0.055;
+    _tgt.pelvisZ = snap * 0.11;
+    _tgt.torsoY = Math.sin(p * 0.5) * 0.2;
+    _tgt.headZ = snap * 0.11;
+    _tgt.lThighX = snap > 0 ? -0.25 : 0.06;
+    _tgt.rThighX = snap < 0 ? -0.25 : 0.06;
+    _tgt.lCalfX = snap > 0 ? 0.42 : 0.05;
+    _tgt.rCalfX = snap < 0 ? 0.42 : 0.05;
+    if (bar === 0 || bar === 2) {
+      // Pose sincronizada em V / Idol
+      _tgt.lArmZ = -2.1 + snap * 0.22;
+      _tgt.rArmZ = 2.1 - snap * 0.22;
+      _tgt.lArmX = -0.22;
+      _tgt.rArmX = -0.22;
+      _tgt.lForeX = -0.45;
+      _tgt.rForeX = -0.45;
+    } else {
+      // Mãos cruzadas e apontar rítmico
+      _tgt.lArmX = -0.85;
+      _tgt.rArmX = -0.85;
+      _tgt.lArmZ = 0.25;
+      _tgt.rArmZ = -0.25;
+      _tgt.lForeX = -1.0 + snap * 0.35;
+      _tgt.rForeX = -1.0 - snap * 0.35;
+    }
+  } else if (danceId === 'anim_disco_fever') {
+    const p = timeSec * 6.8;
+    const dir = Math.sin(p * 0.5) >= 0 ? 1 : -1;
+    const thrust = Math.abs(Math.sin(p));
+    _tgt.bodyY = thrust * 0.065;
+    _tgt.pelvisZ = dir * 0.13 * thrust;
+    _tgt.torsoZ = -dir * 0.12;
+    _tgt.torsoY = dir * 0.24;
+    _tgt.headY = -dir * 0.18;
+    if (dir > 0) {
+      _tgt.rArmZ = 2.45 + thrust * 0.22;
+      _tgt.rArmX = -0.35;
+      _tgt.rForeX = -0.15;
+      _tgt.lArmZ = -0.52;
+      _tgt.lForeZ = 0.85;
+      _tgt.lForeX = -0.45;
+    } else {
+      _tgt.lArmZ = -2.45 - thrust * 0.22;
+      _tgt.lArmX = -0.35;
+      _tgt.lForeX = -0.15;
+      _tgt.rArmZ = 0.52;
+      _tgt.rForeZ = -0.85;
+      _tgt.rForeX = -0.45;
+    }
+    _tgt.lThighX = dir > 0 ? -0.26 * thrust : 0.08;
+    _tgt.rThighX = dir < 0 ? -0.26 * thrust : 0.08;
+    _tgt.lCalfX = dir > 0 ? 0.34 * thrust : 0;
+    _tgt.rCalfX = dir < 0 ? 0.34 * thrust : 0;
+  } else if (danceId === 'anim_moonwalk_retro') {
+    const p = timeSec * 5.8;
+    const glide = Math.sin(p);
+    _tgt.bodyY = Math.abs(Math.cos(p)) * 0.03;
+    _tgt.torsoX = 0.12;
+    _tgt.torsoY = Math.sin(p * 0.5) * 0.14;
+    _tgt.headX = -0.08;
+    _tgt.headY = Math.sin(p * 0.5) * 0.22;
+    // Passo deslizante alternado
+    _tgt.lThighX = glide * 0.42;
+    _tgt.rThighX = -glide * 0.42;
+    _tgt.lCalfX = Math.max(0, -glide * 0.65);
+    _tgt.rCalfX = Math.max(0, glide * 0.65);
+    // Um braço segurando chapéu imaginário, outro balançando
+    _tgt.rArmX = -1.05;
+    _tgt.rArmZ = 0.35;
+    _tgt.rForeX = -1.25;
+    _tgt.lArmX = -glide * 0.52;
+    _tgt.lArmZ = -restArmZ - 0.15;
+    _tgt.lForeX = -0.38;
+  } else if (danceId === 'anim_breakdance_power') {
+    const cycle = (timeSec * 0.65) % 2;
+    if (cycle < 1.25) {
+      // Top-rock rápido
+      const p = timeSec * 10.2;
+      const step = Math.sin(p);
+      _tgt.bodyY = -0.04 + Math.abs(Math.cos(p)) * 0.06;
+      _tgt.torsoY = step * 0.28;
+      _tgt.pelvisY = -step * 0.18;
+      _tgt.lThighX = step > 0 ? -0.58 : 0.12;
+      _tgt.rThighX = step < 0 ? -0.58 : 0.12;
+      _tgt.lCalfX = step > 0 ? 0.72 : 0.14;
+      _tgt.rCalfX = step < 0 ? 0.72 : 0.14;
+      _tgt.lArmZ = -1.25 + step * 0.4;
+      _tgt.rArmZ = 1.25 + step * 0.4;
+      _tgt.lForeX = -0.6;
+      _tgt.rForeX = -0.6;
+    } else {
+      // Freeze baixo poderoso!
+      _tgt.bodyY = -0.32;
+      _tgt.torsoX = 0.25;
+      _tgt.torsoZ = 0.24;
+      _tgt.torsoY = 0.42;
+      _tgt.headY = -0.35;
+      _tgt.lThighX = -0.95;
+      _tgt.lCalfX = 1.15;
+      _tgt.rThighX = -0.25;
+      _tgt.rThighZ = 0.48;
+      _tgt.rCalfX = 0.18;
+      _tgt.lArmZ = -1.65;
+      _tgt.lArmX = -0.35;
+      _tgt.rArmZ = 1.55;
+      _tgt.rArmX = -0.75;
+      _tgt.rForeX = -1.1;
+    }
+  } else if (danceId === 'anim_passarela_diamante') {
+    const spin = (timeSec * 1.45) % (Math.PI * 2);
+    const poseBeat = Math.sin(timeSec * 3.0);
+    _tgt.pelvisY = spin;
+    _tgt.pelvisZ = 0.07 * Math.sin(timeSec * 2.0);
+    _tgt.torsoZ = -0.05 * Math.sin(timeSec * 2.0);
+    _tgt.bodyY = Math.abs(Math.sin(timeSec * 3.0)) * 0.028;
+    _tgt.lArmZ = -0.56;
+    _tgt.lForeZ = 0.92;
+    _tgt.lForeX = -0.45;
+    _tgt.rArmZ = 0.45 + poseBeat * 0.35;
+    _tgt.rArmX = -0.35;
+    _tgt.rForeX = -0.65;
+    _tgt.rThighX = -0.18 * Math.max(0, poseBeat);
+    _tgt.rCalfX = 0.28 * Math.max(0, poseBeat);
+  } else if (danceId === 'anim_vogue_imperial') {
+    const bar = Math.floor((timeSec * 1.6) % 4);
+    _tgt.pelvisZ = bar % 2 === 0 ? 0.09 : -0.09;
+    _tgt.torsoZ = bar % 2 === 0 ? -0.08 : 0.08;
+    _tgt.torsoY = bar === 1 ? 0.28 : bar === 3 ? -0.28 : 0;
+    _tgt.headY = -_tgt.torsoY * 0.8;
+    _tgt.headZ = bar % 2 === 0 ? -0.09 : 0.09;
+    if (bar === 0) {
+      // Moldura ao redor do rosto
+      _tgt.lArmZ = -1.95;
+      _tgt.rArmZ = 1.95;
+      _tgt.lArmX = -0.55;
+      _tgt.rArmX = -0.55;
+      _tgt.lForeZ = -1.25;
+      _tgt.rForeZ = 1.25;
+      _tgt.lForeX = -0.95;
+      _tgt.rForeX = -0.95;
+    } else if (bar === 1) {
+      _tgt.lArmZ = -2.45;
+      _tgt.rArmZ = 0.85;
+      _tgt.rArmX = -0.85;
+      _tgt.rForeX = -1.1;
+    } else if (bar === 2) {
+      _tgt.lArmZ = -0.55;
+      _tgt.lForeZ = 0.9;
+      _tgt.rArmZ = 2.25;
+      _tgt.rArmX = -0.42;
+      _tgt.rForeZ = 0.8;
+    } else {
+      _tgt.lArmZ = -1.45;
+      _tgt.rArmZ = 1.45;
+      _tgt.lForeX = -1.1;
+      _tgt.rForeX = -1.1;
+    }
+    _tgt.lThighX = bar === 2 ? -0.32 : -0.06;
+    _tgt.rThighX = bar === 1 ? -0.32 : -0.06;
+    _tgt.lCalfX = bar === 2 ? 0.45 : 0.08;
+    _tgt.rCalfX = bar === 1 ? 0.45 : 0.08;
+  } else if (danceId === 'anim_bale_real') {
+    const p = timeSec * 2.2;
+    _tgt.pelvisY = timeSec * 1.9;
+    _tgt.bodyY = 0.06 + Math.sin(p) * 0.03;
+    _tgt.torsoX = -0.05;
+    _tgt.headZ = 0.06;
+    // Port de bras gracioso acima da cabeça abrindo para os lados
+    const port = 0.5 + 0.5 * Math.sin(p);
+    _tgt.lArmZ = THREE.MathUtils.lerp(-1.35, -2.55, port);
+    _tgt.rArmZ = THREE.MathUtils.lerp(1.35, 2.55, port);
+    _tgt.lArmX = -0.35;
+    _tgt.rArmX = -0.35;
+    _tgt.lForeZ = THREE.MathUtils.lerp(0.25, -0.55, port);
+    _tgt.rForeZ = THREE.MathUtils.lerp(-0.25, 0.55, port);
+    _tgt.lForeX = -0.45;
+    _tgt.rForeX = -0.45;
+    // Attitude delicada na perna direita
+    _tgt.rThighX = 0.25;
+    _tgt.rThighZ = 0.18;
+    _tgt.rCalfX = 0.72 + Math.sin(p) * 0.18;
+  } else if (danceId === 'anim_ascensao_celestial') {
+    const floatWave = Math.sin(timeSec * 2.2);
+    _tgt.bodyY = 0.26 + floatWave * 0.08;
+    _tgt.pelvisY = Math.sin(timeSec * 0.75) * 0.32;
+    _tgt.torsoX = -0.14 + floatWave * 0.04;
+    _tgt.headX = -0.22;
+    _tgt.lArmZ = -1.62 - floatWave * 0.18;
+    _tgt.rArmZ = 1.62 + floatWave * 0.18;
+    _tgt.lArmX = -0.18;
+    _tgt.rArmX = -0.18;
+    _tgt.lForeX = -0.25;
+    _tgt.rForeX = -0.25;
+    _tgt.lThighX = 0.12 + floatWave * 0.06;
+    _tgt.rThighX = -0.18;
+    _tgt.rCalfX = 0.45;
+    _tgt.lCalfX = 0.14;
+  } else {
+    // anim_ritual_sombrio (Eclipse Nocturne)
+    const p = timeSec * 2.6;
+    const hover = Math.sin(p);
+    _tgt.bodyY = 0.22 + hover * 0.075;
+    _tgt.pelvisY = Math.sin(timeSec * 0.9) * 0.26;
+    _tgt.torsoX = -0.1 + hover * 0.06;
+    _tgt.torsoY = Math.cos(p * 0.5) * 0.18;
+    _tgt.headX = -0.12;
+    _tgt.headY = -_tgt.torsoY * 0.5;
+    // Mão direita ergue o cetro lendário com poder, mão esquerda em gesto arcano
+    _tgt.rArmX = -1.05 - hover * 0.15;
+    _tgt.rArmZ = 0.52;
+    _tgt.rForeX = -0.58;
+    _tgt.lArmZ = -1.35 - Math.cos(p) * 0.22;
+    _tgt.lArmX = -0.45;
+    _tgt.lForeX = -0.62;
+    _tgt.lThighX = -0.12;
+    _tgt.lCalfX = 0.28;
+    _tgt.rThighX = 0.12;
+    _tgt.rCalfX = 0.18;
+  }
+}
+
+/**
+ * Atualiza articulações do esqueleto 3D + poses dinâmicas paradas + corrida/pulo + 12 danças
+ * com interpolação amortecida (zero alocações por frame).
  */
 export function updateAvatarPose(rig: Avatar3DRig, pose: Avatar3DPose, timeSec: number): void {
   const breathe = Math.sin(timeSec * 2.1) * 0.011;
@@ -1141,60 +1653,163 @@ export function updateAvatarPose(rig: Avatar3DRig, pose: Avatar3DPose, timeSec: 
   // Ângulo A-frame característico do modelo feminino 2D vs braços mais paralelos no masculino
   const restArmZ = isMale ? 0.095 : isNeutral ? 0.165 : 0.245;
 
-  // Reset base
-  rig.bodyPivot.position.set(0, 0, 0);
-  rig.pelvis.rotation.set(0, 0, 0);
-  rig.torso.rotation.set(0, 0, 0);
-  rig.head.rotation.set(0, 0, 0);
-  rig.leftThigh.rotation.set(0, 0, 0);
-  rig.rightThigh.rotation.set(0, 0, 0);
-  rig.leftCalf.rotation.set(0, 0, 0);
-  rig.rightCalf.rotation.set(0, 0, 0);
-  rig.leftUpperArm.rotation.set(0, 0, -restArmZ);
-  rig.rightUpperArm.rotation.set(0, 0, restArmZ);
-  rig.leftForearm.rotation.set(-0.08, 0, 0);
-  rig.rightForearm.rotation.set(-0.08, 0, 0);
+  resetScratchTargets(restArmZ, isMale);
 
   if (pose === 'walk') {
-    const phase = timeSec * 6.5;
-    const swing = Math.sin(phase) * 0.44;
-    rig.bodyPivot.position.y = Math.abs(Math.cos(phase)) * 0.028;
-    rig.leftThigh.rotation.x = swing;
-    rig.rightThigh.rotation.x = -swing;
-    rig.leftCalf.rotation.x = Math.max(0, -swing * 0.72);
-    rig.rightCalf.rotation.x = Math.max(0, swing * 0.72);
-    rig.leftUpperArm.rotation.x = -swing * 0.60;
-    rig.rightUpperArm.rotation.x = swing * 0.60;
-    rig.torso.rotation.y = Math.sin(phase) * 0.06;
+    const phase = timeSec * 6.8;
+    const swing = Math.sin(phase) * 0.46;
+    _tgt.bodyY = Math.abs(Math.cos(phase)) * 0.032;
+    _tgt.lThighX = swing;
+    _tgt.rThighX = -swing;
+    _tgt.lCalfX = Math.max(0, -swing * 0.76);
+    _tgt.rCalfX = Math.max(0, swing * 0.76);
+    _tgt.lArmX = -swing * 0.62;
+    _tgt.rArmX = swing * 0.62;
+    _tgt.lForeX = -0.18 - Math.max(0, swing) * 0.24;
+    _tgt.rForeX = -0.18 - Math.max(0, -swing) * 0.24;
+    _tgt.torsoY = Math.sin(phase) * 0.075;
+    _tgt.pelvisZ = Math.cos(phase) * 0.025;
+  } else if (pose === 'run') {
+    const phase = timeSec * 11.4;
+    const swing = Math.sin(phase) * 0.82;
+    _tgt.bodyY = Math.abs(Math.cos(phase)) * 0.065;
+    _tgt.torsoX = 0.22;
+    _tgt.headX = -0.14;
+    _tgt.torsoY = Math.sin(phase) * 0.14;
+    _tgt.pelvisZ = Math.cos(phase) * 0.04;
+    _tgt.lThighX = swing - 0.1;
+    _tgt.rThighX = -swing - 0.1;
+    _tgt.lCalfX = Math.max(0.12, -swing * 1.1 + 0.35);
+    _tgt.rCalfX = Math.max(0.12, swing * 1.1 + 0.35);
+    _tgt.lArmX = -swing * 0.92;
+    _tgt.rArmX = swing * 0.92;
+    _tgt.lArmZ = -restArmZ - 0.12;
+    _tgt.rArmZ = restArmZ + 0.12;
+    _tgt.lForeX = -1.22;
+    _tgt.rForeX = -1.22;
+  } else if (pose === 'jump') {
+    _tgt.torsoX = -0.07;
+    _tgt.headX = -0.05;
+    _tgt.lThighX = -0.52;
+    _tgt.rThighX = -0.34;
+    _tgt.lCalfX = 0.96;
+    _tgt.rCalfX = 0.72;
+    _tgt.lArmZ = -1.28;
+    _tgt.rArmZ = 1.28;
+    _tgt.lArmX = -0.45;
+    _tgt.rArmX = -0.45;
+    _tgt.lForeX = -0.55;
+    _tgt.rForeX = -0.55;
   } else if (pose === 'sit') {
-    rig.bodyPivot.position.y = -0.3;
-    rig.leftThigh.rotation.x = -Math.PI * 0.46;
-    rig.rightThigh.rotation.x = -Math.PI * 0.46;
-    rig.leftCalf.rotation.x = Math.PI * 0.44;
-    rig.rightCalf.rotation.x = Math.PI * 0.44;
-    rig.leftUpperArm.rotation.x = -0.34;
-    rig.rightUpperArm.rotation.x = -0.34;
-    rig.leftForearm.rotation.x = -0.42;
-    rig.rightForearm.rotation.x = -0.42;
-    rig.torso.rotation.x = 0.05 + breathe * 0.5;
+    _tgt.bodyY = -0.3;
+    _tgt.lThighX = -Math.PI * 0.46;
+    _tgt.rThighX = -Math.PI * 0.46;
+    _tgt.lCalfX = Math.PI * 0.44;
+    _tgt.rCalfX = Math.PI * 0.44;
+    _tgt.lArmX = -0.34;
+    _tgt.rArmX = -0.34;
+    _tgt.lForeX = -0.42;
+    _tgt.rForeX = -0.42;
+    _tgt.torsoX = 0.05 + breathe * 0.5;
+    _tgt.headY = Math.sin(timeSec * 0.8 + rig.eyeBlink.blinkPhaseOffset) * 0.1;
   } else if (pose === 'runway') {
-    rig.pelvis.rotation.z = 0.05;
-    rig.torso.rotation.z = -0.035;
-    rig.leftThigh.rotation.z = 0.04;
-    rig.rightThigh.rotation.x = -0.15;
-    rig.rightCalf.rotation.x = 0.22;
-    rig.leftUpperArm.rotation.z = -(restArmZ + 0.08);
-    rig.leftForearm.rotation.z = 0.42;
-    rig.rightUpperArm.rotation.z = restArmZ + 0.06 + breathe;
-    rig.head.rotation.y = Math.sin(timeSec * 0.9) * 0.08;
+    _tgt.pelvisZ = 0.05;
+    _tgt.torsoZ = -0.035;
+    _tgt.lThighZ = 0.04;
+    _tgt.rThighX = -0.15;
+    _tgt.rCalfX = 0.22;
+    _tgt.lArmZ = -(restArmZ + 0.08);
+    _tgt.lForeZ = 0.42;
+    _tgt.rArmZ = restArmZ + 0.06 + breathe;
+    _tgt.headY = Math.sin(timeSec * 0.9) * 0.08;
+  } else if (pose === 'idle') {
+    applyDynamicIdleTargets(
+      timeSec,
+      rig.eyeBlink.blinkPhaseOffset,
+      restArmZ,
+      isMale,
+      breathe,
+    );
   } else {
-    rig.torso.rotation.x = breathe * 0.4;
-    rig.leftThigh.rotation.z = isMale ? -0.025 : -0.015;
-    rig.rightThigh.rotation.z = isMale ? 0.025 : 0.015;
-    rig.leftUpperArm.rotation.z = -restArmZ - breathe * 0.45;
-    rig.rightUpperArm.rotation.z = restArmZ + breathe * 0.45;
-    rig.head.rotation.y = Math.sin(timeSec * 0.7) * 0.042;
+    applyDanceTargets(pose, timeSec, restArmZ);
   }
+
+  const st = getOrCreateRigAnimState(rig);
+  const rawDt = timeSec - st.lastTimeSec;
+  const shouldSnap = !st.initialized || rawDt <= 0 || rawDt > 0.25;
+  const dt = shouldSnap ? 0.016 : Math.min(rawDt, 0.08);
+  st.lastTimeSec = timeSec;
+
+  if (shouldSnap) {
+    st.initialized = true;
+    st.bodyY = _tgt.bodyY;
+    st.pelvisX = _tgt.pelvisX;
+    st.pelvisY = _tgt.pelvisY;
+    st.pelvisZ = _tgt.pelvisZ;
+    st.torsoX = _tgt.torsoX;
+    st.torsoY = _tgt.torsoY;
+    st.torsoZ = _tgt.torsoZ;
+    st.headX = _tgt.headX;
+    st.headY = _tgt.headY;
+    st.headZ = _tgt.headZ;
+    st.lThighX = _tgt.lThighX;
+    st.lThighZ = _tgt.lThighZ;
+    st.rThighX = _tgt.rThighX;
+    st.rThighZ = _tgt.rThighZ;
+    st.lCalfX = _tgt.lCalfX;
+    st.rCalfX = _tgt.rCalfX;
+    st.lArmX = _tgt.lArmX;
+    st.lArmY = _tgt.lArmY;
+    st.lArmZ = _tgt.lArmZ;
+    st.rArmX = _tgt.rArmX;
+    st.rArmY = _tgt.rArmY;
+    st.rArmZ = _tgt.rArmZ;
+    st.lForeX = _tgt.lForeX;
+    st.lForeZ = _tgt.lForeZ;
+    st.rForeX = _tgt.rForeX;
+    st.rForeZ = _tgt.rForeZ;
+  } else {
+    const lambda = pose === 'jump' || pose === 'run' ? 16 : 10.5;
+    st.bodyY = THREE.MathUtils.damp(st.bodyY, _tgt.bodyY, lambda, dt);
+    st.pelvisX = THREE.MathUtils.damp(st.pelvisX, _tgt.pelvisX, lambda, dt);
+    st.pelvisY = THREE.MathUtils.damp(st.pelvisY, _tgt.pelvisY, lambda, dt);
+    st.pelvisZ = THREE.MathUtils.damp(st.pelvisZ, _tgt.pelvisZ, lambda, dt);
+    st.torsoX = THREE.MathUtils.damp(st.torsoX, _tgt.torsoX, lambda, dt);
+    st.torsoY = THREE.MathUtils.damp(st.torsoY, _tgt.torsoY, lambda, dt);
+    st.torsoZ = THREE.MathUtils.damp(st.torsoZ, _tgt.torsoZ, lambda, dt);
+    st.headX = THREE.MathUtils.damp(st.headX, _tgt.headX, lambda, dt);
+    st.headY = THREE.MathUtils.damp(st.headY, _tgt.headY, lambda, dt);
+    st.headZ = THREE.MathUtils.damp(st.headZ, _tgt.headZ, lambda, dt);
+    st.lThighX = THREE.MathUtils.damp(st.lThighX, _tgt.lThighX, lambda, dt);
+    st.lThighZ = THREE.MathUtils.damp(st.lThighZ, _tgt.lThighZ, lambda, dt);
+    st.rThighX = THREE.MathUtils.damp(st.rThighX, _tgt.rThighX, lambda, dt);
+    st.rThighZ = THREE.MathUtils.damp(st.rThighZ, _tgt.rThighZ, lambda, dt);
+    st.lCalfX = THREE.MathUtils.damp(st.lCalfX, _tgt.lCalfX, lambda, dt);
+    st.rCalfX = THREE.MathUtils.damp(st.rCalfX, _tgt.rCalfX, lambda, dt);
+    st.lArmX = THREE.MathUtils.damp(st.lArmX, _tgt.lArmX, lambda, dt);
+    st.lArmY = THREE.MathUtils.damp(st.lArmY, _tgt.lArmY, lambda, dt);
+    st.lArmZ = THREE.MathUtils.damp(st.lArmZ, _tgt.lArmZ, lambda, dt);
+    st.rArmX = THREE.MathUtils.damp(st.rArmX, _tgt.rArmX, lambda, dt);
+    st.rArmY = THREE.MathUtils.damp(st.rArmY, _tgt.rArmY, lambda, dt);
+    st.rArmZ = THREE.MathUtils.damp(st.rArmZ, _tgt.rArmZ, lambda, dt);
+    st.lForeX = THREE.MathUtils.damp(st.lForeX, _tgt.lForeX, lambda, dt);
+    st.lForeZ = THREE.MathUtils.damp(st.lForeZ, _tgt.lForeZ, lambda, dt);
+    st.rForeX = THREE.MathUtils.damp(st.rForeX, _tgt.rForeX, lambda, dt);
+    st.rForeZ = THREE.MathUtils.damp(st.rForeZ, _tgt.rForeZ, lambda, dt);
+  }
+
+  rig.bodyPivot.position.set(0, st.bodyY, 0);
+  rig.pelvis.rotation.set(st.pelvisX, st.pelvisY, st.pelvisZ);
+  rig.torso.rotation.set(st.torsoX, st.torsoY, st.torsoZ);
+  rig.head.rotation.set(st.headX, st.headY, st.headZ);
+  rig.leftThigh.rotation.set(st.lThighX, 0, st.lThighZ);
+  rig.rightThigh.rotation.set(st.rThighX, 0, st.rThighZ);
+  rig.leftCalf.rotation.set(st.lCalfX, 0, 0);
+  rig.rightCalf.rotation.set(st.rCalfX, 0, 0);
+  rig.leftUpperArm.rotation.set(st.lArmX, st.lArmY, st.lArmZ);
+  rig.rightUpperArm.rotation.set(st.rArmX, st.rArmY, st.rArmZ);
+  rig.leftForearm.rotation.set(st.lForeX, 0, st.lForeZ);
+  rig.rightForearm.rotation.set(st.rForeX, 0, st.rForeZ);
 
   // Animação contínua de piscar os olhos (pálpebras + compressão ocular natural)
   const blink = computeEyeBlinkFactor(timeSec, rig.eyeBlink.blinkPhaseOffset);

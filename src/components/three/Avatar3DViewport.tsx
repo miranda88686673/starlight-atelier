@@ -37,6 +37,7 @@ interface Avatar3DViewportProps {
   showControls?: boolean;
   heightClassName?: string;
   backgroundHex?: string;
+  backgroundImageUrl?: string;
   baseGlbUrl?: string;
   sourceOrientation?: SourceAxisOrientation;
 }
@@ -55,6 +56,7 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
   showControls = true,
   heightClassName = 'h-[430px]',
   backgroundHex = '#F6F1EA',
+  backgroundImageUrl,
   baseGlbUrl,
   sourceOrientation,
 }) => {
@@ -80,6 +82,11 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
   const camTransitionActiveRef = useRef<boolean>(focusMode === 'face');
 
   useEffect(() => {
+    setPose(initialPose);
+    poseRef.current = initialPose;
+  }, [initialPose]);
+
+  useEffect(() => {
     setCamView(focusMode);
     camViewRef.current = focusMode;
     camTransitionActiveRef.current = true;
@@ -89,15 +96,22 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
     poseRef.current = pose;
   }, [pose]);
 
+  const hasBackgroundImage = Boolean(backgroundImageUrl);
+
   // Inicialização única do contexto WebGL + Cena + OrbitControls
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
 
-    const bundle = createStudioRenderer(canvas, { alpha: false, antialias: true });
+    const bundle = createStudioRenderer(canvas, { alpha: hasBackgroundImage, antialias: true });
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(backgroundHex);
+    if (hasBackgroundImage) {
+      scene.background = null;
+      bundle.renderer.setClearColor(0x000000, 0);
+    } else {
+      scene.background = new THREE.Color(backgroundHex);
+    }
     scene.environment = bundle.envTarget.texture;
     sceneRef.current = scene;
 
@@ -316,7 +330,7 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
       disposeObject3D(scene);
       bundle.dispose();
     };
-  }, [backgroundHex]);
+  }, [backgroundHex, hasBackgroundImage]);
 
   // Reconstrói AvatarAssemblyGroup via loadBaseAvatarWithFallback quando muda gênero, tom de pele ou URL base
   useEffect(() => {
@@ -383,10 +397,20 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
       ref={containerRef}
       className={`relative w-full ${heightClassName} rounded-2xl overflow-hidden border border-[#E5D7C6] bg-[#F6F1EA] select-none`}
     >
-      <canvas ref={canvasRef} className="w-full h-full block cursor-grab active:cursor-grabbing" />
+      {backgroundImageUrl && (
+        <img
+          src={backgroundImageUrl}
+          alt="Plano de fundo do avatar"
+          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+        />
+      )}
+      <canvas
+        ref={canvasRef}
+        className="relative z-[1] w-full h-full block cursor-grab active:cursor-grabbing"
+      />
 
       {showControls && (
-        <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
+        <div className="absolute z-[2] bottom-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
           <div className="flex items-center gap-1 bg-[#1C1917]/90 text-white rounded-lg p-1 pointer-events-auto border border-white/15 shadow-md">
             <button
               type="button"
@@ -429,6 +453,11 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
                 {p === 'idle' ? 'Natural' : p === 'runway' ? 'Desfile' : 'Sentado'}
               </button>
             ))}
+            {pose !== 'idle' && pose !== 'runway' && pose !== 'sit' && pose !== 'walk' && pose !== 'run' && pose !== 'jump' && (
+              <span className="px-2 py-1 text-[10px] font-bold rounded bg-[#C8235D] text-white whitespace-nowrap">
+                Dançando
+              </span>
+            )}
           </div>
         </div>
       )}

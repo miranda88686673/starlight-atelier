@@ -636,6 +636,35 @@ export const SPECIAL_ACCESSORIES_NEW: ClothingItem[] = [
       highlightColor: '#FDE047',
     },
   },
+  {
+    id: 'legendary_dragao_negro_eclipse',
+    name: 'Dragão Negro Eclipse Lendário',
+    brand: 'Santuário Eclipse Starlight',
+    category: 'acessorios',
+    accessorySlot: 'companion',
+    gender: 'unissex',
+    genderStyle: 'unissex',
+    itemClass: 'legendary',
+    price: 95000,
+    zIndex: LAYER_Z_INDEX.acessorios + 7,
+    isVipOnly: false,
+    isLegendary: true,
+    collectionTag: 'Relíquia Lendária Eclipse',
+    swatchColor: '#0B0B10',
+    secondaryColor: '#171720',
+    accentColor: '#EF4444',
+    pattern: 'solid',
+    description:
+      'Companheiro Lendário vivo: dragão negro com olhos vermelhos brilhantes e asas dracônicas negras com diamantes vermelhos nas pontas que voa ao lado do avatar, pousa com as patas no chão, olha para os lados e levanta voo novamente.',
+    threeSpec: {
+      garmentSilhouette: 'acc_black_dragon',
+      finish: 'leather',
+      metallicTrim: true,
+      emissiveIntensity: 0.72,
+      highlightColor: '#FF2438',
+    },
+  },
 ];
+
 
 

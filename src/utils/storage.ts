@@ -10,6 +10,7 @@ import {
   PURCHASABLE_WALLPAPERS_CATALOG,
   STARTER_IDS_BY_GENDER,
 } from '../data/catalog';
+import { STARTER_ANIMATION_IDS } from '../data/animationsCatalog';
 import type { AccountCountryOption } from '../types/game';
 import { emitStatePatchToServer } from '../core/state/socketBridge';
 import {
@@ -283,7 +284,7 @@ export function getAccessoryBodySlot(
   if (item.accessorySlot) return item.accessorySlot;
   const sil = item.threeSpec?.garmentSilhouette;
   if (sil === 'acc_wings') return 'back';
-  if (sil === 'acc_dragon' || sil === 'acc_white_tiger') return 'companion';
+  if (sil === 'acc_dragon' || sil === 'acc_black_dragon' || sil === 'acc_white_tiger') return 'companion';
   if (sil === 'acc_eyepatch' || sil === 'acc_sunglasses') return 'face';
   if (sil === 'acc_watch') return 'arm';
   if (sil === 'acc_scepter' || sil === 'acc_bag') return 'hand';
@@ -767,6 +768,7 @@ export function createDefaultPlayerState(
     ownedFurnitureIds: starterFurnitureIds,
     ownedRoomTemplateIds: starterRoomIds,
     ownedWallpaperIds: starterWallpaperIds,
+    ownedAnimationIds: [...STARTER_ANIMATION_IDS],
     equipped: {},
     skinTone: 'pessego',
     avatarGender,
@@ -871,6 +873,7 @@ function buildDefaultLegendaryLaunchMap(baseTs: number = Date.now()): Record<str
     legendary_coroa_negra_diamantes: baseTs,
     legendary_cetro_cristal_raios: baseTs,
     legendary_relogio_ouro_preto: baseTs,
+    legendary_dragao_negro_eclipse: baseTs,
   };
 }
 
@@ -904,6 +907,7 @@ export function createDefaultWorldState(): WorldModerationState {
     deletedItemIds: [],
     soldOutItemIds: [],
     legendaryLaunchTimestamps: buildDefaultLegendaryLaunchMap(),
+    awardedEventTrophies: {},
     customClothingCatalog: [],
     customFurnitureCatalog: [],
     customRoomCatalog: [],
@@ -1203,6 +1207,10 @@ export function loadWorldState(): WorldModerationState {
       deletedItemIds: Array.isArray(parsed.deletedItemIds) ? parsed.deletedItemIds : [],
       soldOutItemIds: Array.isArray(parsed.soldOutItemIds) ? parsed.soldOutItemIds : [],
       legendaryLaunchTimestamps: mergedLaunchTimestamps,
+      awardedEventTrophies:
+        parsed.awardedEventTrophies && typeof parsed.awardedEventTrophies === 'object'
+          ? parsed.awardedEventTrophies
+          : {},
       customClothingCatalog: filteredCustomClothes,
       customFurnitureCatalog: Array.isArray(parsed.customFurnitureCatalog)
         ? parsed.customFurnitureCatalog
@@ -2459,6 +2467,10 @@ export function loadPlayerProgress(
       ownedWallpaperIds: Array.isArray(parsed.ownedWallpaperIds)
         ? Array.from(new Set([...parsed.ownedWallpaperIds, ...starterWallpaperIds]))
         : starterWallpaperIds,
+      ownedAnimationIds: Array.isArray(parsed.ownedAnimationIds)
+        ? Array.from(new Set([...STARTER_ANIMATION_IDS, ...parsed.ownedAnimationIds]))
+        : [...STARTER_ANIMATION_IDS],
+      activeDanceId: typeof parsed.activeDanceId === 'string' ? parsed.activeDanceId : undefined,
       equipped: cleanedEquipped,
       skinTone: parsed.skinTone ?? fallback.skinTone,
       avatarGender: resolvedGender,
@@ -2481,6 +2493,12 @@ export function loadPlayerProgress(
               parsed.profileBanner.motionSpeed === 'medium' ? 'medium' : 'slow',
           }
         : fallback.profileBanner,
+      profileAvatarBgUrl:
+        typeof parsed.profileAvatarBgUrl === 'string' && parsed.profileAvatarBgUrl
+          ? parsed.profileAvatarBgUrl
+          : undefined,
+      hasBeenOfficialSupport: Boolean(parsed.hasBeenOfficialSupport),
+      hasBeenOfficialStaff: Boolean(parsed.hasBeenOfficialStaff),
       bio: typeof parsed.bio === 'string' ? parsed.bio : fallback.bio,
       presenceStatus: validPresence,
       countryCode: countryMeta.code,
