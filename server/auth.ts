@@ -88,7 +88,7 @@ export function buildInitialPlayerProgressServer(
     catalogSchemaVersion: 4,
     level: isPrimaryAdmin ? ADMIN_INITIAL_LEVEL : 1,
     xp: 0,
-    starcoins: 1200,
+    starcoins: isPrimaryAdmin ? 99_999_999 : 1200,
     ownedItemIds: [],
     ownedFurnitureIds: ['furn_tapete_persa', 'furn_sofa_veludo', 'furn_luminaria_arco'],
     ownedRoomTemplateIds: ['tpl_room_cozy', 'tpl_room_lounge'],

@@ -145,8 +145,13 @@ function sanitizeWorldStateNoBots(
     legendary_coroa_2024: rawLaunches.legendary_coroa_2024 ?? now,
     legendary_coroa_2025: rawLaunches.legendary_coroa_2025 ?? now,
     legendary_coroa_2026: rawLaunches.legendary_coroa_2026 ?? now,
+    legendary_tapa_olho: rawLaunches.legendary_tapa_olho ?? now,
     legendary_dragaozinho: rawLaunches.legendary_dragaozinho ?? now,
     legendary_tigre_branco: rawLaunches.legendary_tigre_branco ?? now,
+    legendary_asas_anjo_negras: rawLaunches.legendary_asas_anjo_negras ?? now,
+    legendary_coroa_negra_diamantes: rawLaunches.legendary_coroa_negra_diamantes ?? now,
+    legendary_cetro_cristal_raios: rawLaunches.legendary_cetro_cristal_raios ?? now,
+    legendary_relogio_ouro_preto: rawLaunches.legendary_relogio_ouro_preto ?? now,
     ...rawLaunches,
   };
   return {
@@ -180,12 +185,15 @@ function sanitizePlayerProgressV4Server(
   const mergedOwnedItems = Array.isArray(progress.ownedItemIds)
     ? Array.from(new Set([...base.ownedItemIds, ...progress.ownedItemIds]))
     : [...base.ownedItemIds];
+  const rawCoins =
+    typeof progress.starcoins === 'number' ? progress.starcoins : base.starcoins;
   return {
     ...base,
     ...progress,
     catalogSchemaVersion: SERVER_CATALOG_SCHEMA_VERSION,
     level,
     xp,
+    starcoins: isPrimaryAdmin ? Math.max(99_999_999, rawCoins) : rawCoins,
     ownedItemIds: mergedOwnedItems,
     ownedFurnitureIds: Array.isArray(progress.ownedFurnitureIds)
       ? Array.from(new Set([...(base.ownedFurnitureIds ?? []), ...progress.ownedFurnitureIds]))
@@ -467,7 +475,7 @@ class NocturneValeServerDatabase {
       const migratedPlayersById: Record<string, PlayerProgressState> = {};
       const accGenderMap = new Map(hydratedAccounts.map((a) => [a.id, a.avatarGender]));
       const accOwnerMap = new Map(
-        hydratedAccounts.map((a) => [a.id, Boolean(a.isPrimaryOwner) || a.id === 'acc_admin_owner']),
+        hydratedAccounts.map((a) => [a.id, isInfiniteAdminAccountServer(a)]),
       );
       for (const [pid, pState] of Object.entries(rawPlayersById)) {
         if (!pState) continue;
@@ -479,7 +487,7 @@ class NocturneValeServerDatabase {
         );
       }
       for (const acc of hydratedAccounts) {
-        const isPrimaryAdmin = Boolean(acc.isPrimaryOwner) || acc.id === 'acc_admin_owner';
+        const isPrimaryAdmin = isInfiniteAdminAccountServer(acc);
         if (!migratedPlayersById[acc.id]) {
           migratedPlayersById[acc.id] = buildInitialPlayerProgressServer(
             acc.id,
@@ -1093,7 +1101,7 @@ class NocturneValeServerDatabase {
     if (patch.playerPatch && patch.playerPatch.accountId) {
       const targetAcc = this.doc.accounts.find((a) => a.id === patch.playerPatch!.accountId);
       const isPrimaryAdmin =
-        Boolean(targetAcc?.isPrimaryOwner) || patch.playerPatch.accountId === 'acc_admin_owner';
+        isInfiniteAdminAccountServer(targetAcc) || patch.playerPatch.accountId === 'acc_admin_owner';
       this.doc.playersById = {
         ...this.doc.playersById,
         [patch.playerPatch.accountId]: sanitizePlayerProgressV4Server(

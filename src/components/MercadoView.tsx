@@ -29,6 +29,7 @@ import { resolveItemClass } from '../data/catalog';
 import { useGlobalState } from '../core/state/GlobalStateManager';
 import { notifyRemoteMarketListings } from '../core/state/socketBridge';
 import { resolveCoreStaffRole } from '../core/security/RoleGuard';
+import { isInfiniteAdminAccount } from '../utils/levelSystem';
 import { soundEngine } from '../utils/sound';
 import { resilientApiRequest } from '../utils/apiClient';
 import { VipBadge } from './StaffDirectory';
@@ -407,7 +408,9 @@ export const MercadoView: React.FC<MercadoViewProps> = ({
                 Seu Saldo
               </p>
               <p className="font-mono-num text-sm font-bold text-[#1C1917]">
-                {playerState.starcoins.toLocaleString('pt-BR')} AM
+                {isInfiniteAdminAccount(currentUser)
+                  ? '∞ AM (Infinito)'
+                  : `${playerState.starcoins.toLocaleString('pt-BR')} AM`}
               </p>
             </div>
           </div>
@@ -567,7 +570,7 @@ export const MercadoView: React.FC<MercadoViewProps> = ({
               {(
                 [
                   { id: 'todos', label: 'Todas' },
-                  { id: 'legendary', label: 'Lendários (Coroas)' },
+                  { id: 'legendary', label: 'Lendários' },
                   { id: 'vip', label: 'VIP' },
                   { id: 'am', label: 'Livres · AM' },
                 ] as const
@@ -615,7 +618,8 @@ export const MercadoView: React.FC<MercadoViewProps> = ({
                 const isVip = cls === 'vip';
                 const isMine = listing.sellerAccountId === currentUser.id;
                 const alreadyOwned = playerState.ownedItemIds.includes(item.id);
-                const canAfford = playerState.starcoins >= listing.price;
+                const canAfford =
+                  isInfiniteAdminAccount(currentUser) || playerState.starcoins >= listing.price;
                 const genderMeta = GENDER_LABELS[item.gender ?? item.genderStyle ?? 'unissex'];
                 const isBusy = busyId === listing.id;
 
@@ -1095,7 +1099,8 @@ export const MercadoView: React.FC<MercadoViewProps> = ({
                     <button
                       type="button"
                       disabled={
-                        playerState.starcoins < tryOnData.listing.price ||
+                        (!isInfiniteAdminAccount(currentUser) &&
+                          playerState.starcoins < tryOnData.listing.price) ||
                         busyId === tryOnData.listing.id
                       }
                       onClick={() => void handleBuyListing(tryOnData.listing)}

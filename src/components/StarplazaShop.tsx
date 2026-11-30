@@ -60,6 +60,7 @@ interface StarplazaShopProps {
   soldOutItemIds?: string[];
   legendaryLaunchTimestamps?: Record<string, number>;
   starcoins: number;
+  isInfiniteAdmin?: boolean;
   isAccountVip: boolean;
   bodyGender: AvatarGender;
   onBuyItem: (item: ClothingItem) => void;
@@ -146,6 +147,7 @@ export const StarplazaShop: React.FC<StarplazaShopProps> = ({
   soldOutItemIds = [],
   legendaryLaunchTimestamps,
   starcoins,
+  isInfiniteAdmin = false,
   isAccountVip,
   bodyGender,
   onBuyItem,
@@ -291,7 +293,7 @@ export const StarplazaShop: React.FC<StarplazaShopProps> = ({
       nowMs,
     );
     const isSoldOut = saleStatus.isSoldOut;
-    const canAfford = starcoins >= item.price;
+    const canAfford = isInfiniteAdmin || starcoins >= item.price;
     const itemGender = item.gender ?? item.genderStyle ?? 'unissex';
     const genderMeta = GENDER_BADGE_STYLES[itemGender];
     const isGenderCompatible = isItemCompatibleWithGender(itemGender, bodyGender);
@@ -840,7 +842,7 @@ export const StarplazaShop: React.FC<StarplazaShopProps> = ({
             filteredFurniture.map((furn) => {
               const isOwned = ownedFurnitureIds.includes(furn.id);
               const isVipLocked = Boolean(furn.isVipOnly) && !isAccountVip;
-              const canAfford = starcoins >= furn.price;
+              const canAfford = isInfiniteAdmin || starcoins >= furn.price;
               const themeLabel = THEME_TAG_LABELS[furn.themeTag ?? 'casa'];
 
               return (
@@ -938,7 +940,7 @@ export const StarplazaShop: React.FC<StarplazaShopProps> = ({
           {filteredRooms.map((room) => {
             const isOwned = ownedRoomTemplateIds.includes(room.id) || room.starter;
             const isVipLocked = Boolean(room.isVipOnly) && !isAccountVip;
-            const canAfford = starcoins >= room.price;
+            const canAfford = isInfiniteAdmin || starcoins >= room.price;
             const themeLabel = THEME_TAG_LABELS[room.themeTag];
 
             return (
@@ -1027,7 +1029,7 @@ export const StarplazaShop: React.FC<StarplazaShopProps> = ({
           {filteredWallpapers.map((wp) => {
             const isOwned = ownedWallpaperIds.includes(wp.id) || wp.starter;
             const isVipLocked = Boolean(wp.isVipOnly) && !isAccountVip;
-            const canAfford = starcoins >= wp.price;
+            const canAfford = isInfiniteAdmin || starcoins >= wp.price;
             const themeLabel = THEME_TAG_LABELS[wp.themeTag];
 
             return (
@@ -1222,7 +1224,7 @@ export const StarplazaShop: React.FC<StarplazaShopProps> = ({
                   <button
                     type="button"
                     disabled={
-                      starcoins < tryOnItem.price ||
+                      (!isInfiniteAdmin && starcoins < tryOnItem.price) ||
                       (resolveItemClass(tryOnItem) === 'vip' && !isAccountVip) ||
                       !isItemCompatibleWithGender(
                         tryOnItem.gender ?? tryOnItem.genderStyle ?? 'unissex',

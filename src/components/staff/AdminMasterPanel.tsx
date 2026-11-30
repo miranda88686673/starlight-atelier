@@ -578,7 +578,7 @@ export const AdminMasterPanel: React.FC<AdminMasterPanelProps> = ({
             {(
               [
                 { id: 'todos', label: 'Todos' },
-                { id: 'legendary', label: 'Lendários (Coroas)' },
+                { id: 'legendary', label: 'Lendários' },
                 { id: 'clothes', label: 'Roupas' },
                 { id: 'furniture', label: 'Móveis' },
               ] as const

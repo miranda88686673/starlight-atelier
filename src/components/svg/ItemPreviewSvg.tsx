@@ -41,12 +41,26 @@ export const ItemPreviewSvg: React.FC<ItemPreviewSvgProps> = ({
     ) {
       return { x: 146, y: 236, w: 92, h: 96 };
     }
-    if (item.id === 'acc_cetro_real_vip' || item.templateId === 'tpl_cetro') {
-      return { x: 144, y: 162, w: 88, h: 196 };
+    if (
+      item.threeSpec?.garmentSilhouette === 'acc_wings' ||
+      item.id === 'legendary_asas_anjo_negras'
+    ) {
+      return { x: 18, y: 86, w: 244, h: 176 };
+    }
+    if (
+      item.id === 'acc_cetro_real_vip' ||
+      item.id === 'legendary_cetro_cristal_raios' ||
+      item.threeSpec?.garmentSilhouette === 'acc_scepter' ||
+      item.templateId === 'tpl_cetro'
+    ) {
+      return { x: 144, y: 144, w: 96, h: 214 };
     }
     if (
       item.id === 'acc_relogio_couro' ||
       item.id === 'acc_relogio_ouro_vip' ||
+      item.id === 'acc_relogio_ouro_atelier' ||
+      item.id === 'legendary_relogio_ouro_preto' ||
+      item.threeSpec?.garmentSilhouette === 'acc_watch' ||
       item.templateId === 'tpl_relogio'
     ) {
       return { x: 154, y: 226, w: 70, h: 70 };
@@ -61,6 +75,8 @@ export const ItemPreviewSvg: React.FC<ItemPreviewSvgProps> = ({
       item.id === 'acc_tiara_perolas' ||
       item.id === 'acc_coroa_imperial_vip' ||
       item.id === 'acc_coroa_diamante_soberana_vip' ||
+      item.id === 'legendary_coroa_negra_diamantes' ||
+      item.threeSpec?.garmentSilhouette === 'acc_crown' ||
       item.templateId === 'tpl_coroa' ||
       item.templateId === 'tpl_chapeu' ||
       item.templateId === 'acc_coroa_imperial_vip' ||

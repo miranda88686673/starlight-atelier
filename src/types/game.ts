@@ -12,7 +12,8 @@ export type GameTab =
   | 'salas'
   | 'noticias'
   | 'vip_loja'
-  | 'modtools';
+  | 'modtools'
+  | 'estudio_3d';
 
 /** Categorias de vestuário suportadas pelo sistema de camadas da MeDoll */
 export type ClothingCategory =
@@ -94,7 +95,8 @@ export type Garment3DSilhouette =
   | 'acc_scepter'
   | 'acc_eyepatch'
   | 'acc_dragon'
-  | 'acc_white_tiger';
+  | 'acc_white_tiger'
+  | 'acc_wings';
 
 /** Sub-local anatômico do corpo para permitir equipar múltiplos acessórios simultaneamente */
 export type AccessoryBodySlot =
@@ -104,6 +106,7 @@ export type AccessoryBodySlot =
   | 'neck'
   | 'arm'
   | 'hand'
+  | 'back'
   | 'companion';
 
 /** Estilo geométrico procedural 3D para cabelos no motor Three.js */
@@ -856,6 +859,21 @@ export interface PlayerProgressState {
   friendUsernames?: string[];
   suite: SuiteLayoutState;
   faceCustomization?: AvatarFaceCustomization;
+  achievementsUnlocked?: string[];
+  achievementProgress?: Record<string, number>;
+}
+
+export interface AchievementDef {
+  id: string;
+  title: string;
+  description: string;
+  category: 'vip' | 'suite' | 'social' | 'market' | 'general';
+  targetCount: number;
+  rewardAm: number;
+  rewardBadgeTitle: string;
+  rewardBadgeColor: string;
+  rewardItemId?: string;
+  rewardFurnitureId?: string;
 }
 
 /** Mensagem privada entre jogadores salva no localStorage */
@@ -1298,4 +1316,90 @@ export interface SupportModMessage {
   text: string;
   createdAt: number;
 }
+
+export const ACHIEVEMENTS_CATALOG: AchievementDef[] = [
+  {
+    id: 'first_step',
+    title: 'Primeiro Passo no Clube',
+    description: 'Entre no Nocturne Vale Club e configure sua primeira conta.',
+    category: 'general',
+    targetCount: 1,
+    rewardAm: 200,
+    rewardBadgeTitle: 'Estreante',
+    rewardBadgeColor: '#38BDF8',
+  },
+  {
+    id: 'social_butterfly',
+    title: 'Borboleta Social',
+    description: 'Envie pelo menos 10 mensagens nas salas públicas do hotel.',
+    category: 'social',
+    targetCount: 10,
+    rewardAm: 500,
+    rewardBadgeTitle: 'Sociável',
+    rewardBadgeColor: '#EC4899',
+  },
+  {
+    id: 'starplaza_trader',
+    title: 'Negociante Starplaza',
+    description: 'Compre 5 peças de roupa ou acessórios na Starplaza.',
+    category: 'market',
+    targetCount: 5,
+    rewardAm: 1000,
+    rewardBadgeTitle: 'Fashionista',
+    rewardBadgeColor: '#F59E0B',
+  },
+  {
+    id: 'vip_collector',
+    title: 'Colecionador VIP',
+    description: 'Compre 10 peças exclusivas da Boutique VIP.',
+    category: 'vip',
+    targetCount: 10,
+    rewardAm: 2500,
+    rewardBadgeTitle: 'VIP Elite',
+    rewardBadgeColor: '#EAB308',
+  },
+  {
+    id: 'suite_decorator',
+    title: 'Arquiteto de Suítes',
+    description: 'Salve modificações na sua Suíte ou adicione móveis 5 vezes.',
+    category: 'suite',
+    targetCount: 5,
+    rewardAm: 1500,
+    rewardBadgeTitle: 'Arquiteto',
+    rewardBadgeColor: '#10B981',
+  },
+  {
+    id: 'citizen_model',
+    title: 'Cidadão Exemplar',
+    description: 'Atinja o Nível 10 de prestígio no Nocturne Vale Club.',
+    category: 'general',
+    targetCount: 10,
+    rewardAm: 3000,
+    rewardBadgeTitle: 'Lenda',
+    rewardBadgeColor: '#8B5CF6',
+  },
+];
+
+export function checkAchievementProgress(
+  achievementId: string,
+  currentProgress: Record<string, number> = {},
+  unlockedList: string[] = []
+): { newProgress: number; newlyUnlocked: AchievementDef | null } {
+  const def = ACHIEVEMENTS_CATALOG.find((a) => a.id === achievementId);
+  if (!def) return { newProgress: 0, newlyUnlocked: null };
+
+  if (unlockedList.includes(achievementId)) {
+    return { newProgress: def.targetCount, newlyUnlocked: null };
+  }
+
+  const current = currentProgress[achievementId] || 0;
+  const newProgress = Math.min(def.targetCount, current + 1);
+  const isNowUnlocked = newProgress >= def.targetCount && !unlockedList.includes(achievementId);
+
+  return {
+    newProgress,
+    newlyUnlocked: isNowUnlocked ? def : null,
+  };
+}
+
 

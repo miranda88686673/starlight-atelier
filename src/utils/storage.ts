@@ -21,6 +21,7 @@ import {
   cleanCharacterName,
   collapsedCharacterKey,
   getLevelProgressMetrics,
+  isInfiniteAdminAccount,
   normalizeLevelAndXp,
   validateCharacterName,
 } from './levelSystem';
@@ -281,6 +282,7 @@ export function getAccessoryBodySlot(
 ): AccessoryBodySlot {
   if (item.accessorySlot) return item.accessorySlot;
   const sil = item.threeSpec?.garmentSilhouette;
+  if (sil === 'acc_wings') return 'back';
   if (sil === 'acc_dragon' || sil === 'acc_white_tiger') return 'companion';
   if (sil === 'acc_eyepatch' || sil === 'acc_sunglasses') return 'face';
   if (sil === 'acc_watch') return 'arm';
@@ -290,6 +292,7 @@ export function getAccessoryBodySlot(
   if (sil === 'acc_crown' || sil === 'acc_hat') return 'head';
 
   const hint = `${item.id} ${item.templateId ?? ''} ${item.name}`.toLowerCase();
+  if (hint.includes('asa') || hint.includes('wing')) return 'back';
   if (
     hint.includes('dragao') ||
     hint.includes('dragon') ||
@@ -314,6 +317,7 @@ export const ACCESSORY_SLOT_LABELS: Record<AccessoryBodySlot, string> = {
   neck: 'Pescoço',
   arm: 'Braço',
   hand: 'Mão',
+  back: 'Costas (Asas)',
   companion: 'Ao Lado (Mascote)',
 };
 
@@ -758,7 +762,7 @@ export function createDefaultPlayerState(
     catalogSchemaVersion: CATALOG_SCHEMA_VERSION,
     level: isPrimaryAdmin ? ADMIN_INITIAL_LEVEL : 1,
     xp: 0,
-    starcoins: 1200,
+    starcoins: isPrimaryAdmin ? 99_999_999 : 1200,
     ownedItemIds: [...genderStarter.owned],
     ownedFurnitureIds: starterFurnitureIds,
     ownedRoomTemplateIds: starterRoomIds,
@@ -860,8 +864,13 @@ function buildDefaultLegendaryLaunchMap(baseTs: number = Date.now()): Record<str
     legendary_coroa_2024: baseTs,
     legendary_coroa_2025: baseTs,
     legendary_coroa_2026: baseTs,
+    legendary_tapa_olho: baseTs,
     legendary_dragaozinho: baseTs,
     legendary_tigre_branco: baseTs,
+    legendary_asas_anjo_negras: baseTs,
+    legendary_coroa_negra_diamantes: baseTs,
+    legendary_cetro_cristal_raios: baseTs,
+    legendary_relogio_ouro_preto: baseTs,
   };
 }
 
@@ -872,7 +881,7 @@ export function createDefaultWorldState(): WorldModerationState {
     username: acc.username,
     displayName: acc.displayName,
     level: acc.isPrimaryOwner || acc.id === 'acc_admin_owner' ? ADMIN_INITIAL_LEVEL : 1,
-    starcoins: acc.staffRoleTier === 'admin' ? 4500 : 1200,
+    starcoins: isInfiniteAdminAccount(acc) ? 99_999_999 : 1200,
     status: 'active',
     joinedAt: acc.createdAt,
     role: acc.role,
@@ -1407,7 +1416,8 @@ export function updateAccountIdentity(
   }
 
   const currentProgress = loadPlayerProgress(accountId, targetAccount.avatarGender);
-  const feeToDeduct = shouldChargeFee && hasChanged ? NAME_CHANGE_FEE_SC : 0;
+  const isAdminFree = isInfiniteAdminAccount(targetAccount);
+  const feeToDeduct = !isAdminFree && shouldChargeFee && hasChanged ? NAME_CHANGE_FEE_SC : 0;
 
   if (feeToDeduct > 0 && currentProgress.starcoins < feeToDeduct) {
     return {
@@ -2411,12 +2421,19 @@ export function loadPlayerProgress(
         ? parsed.presenceStatus
         : 'online';
 
-    const isPrimaryAdmin = accountId === 'acc_admin_owner';
+    const accountsList = loadAccounts();
+    const matchedAccount = accountsList.find((a) => a.id === accountId);
+    const isPrimaryAdmin = accountId === 'acc_admin_owner' || isInfiniteAdminAccount(matchedAccount);
     const { level: normalizedLevel, xp: normalizedXp } = normalizeLevelAndXp(
       parsed.level,
       parsed.xp,
       isPrimaryAdmin,
     );
+    const rawStarcoins =
+      typeof parsed.starcoins === 'number' ? parsed.starcoins : fallback.starcoins;
+    const resolvedStarcoins = isPrimaryAdmin
+      ? Math.max(99_999_999, rawStarcoins)
+      : rawStarcoins;
 
     const migratedState: PlayerProgressState = {
       catalogSchemaVersion: CATALOG_SCHEMA_VERSION,
@@ -2425,7 +2442,7 @@ export function loadPlayerProgress(
       lastLoginXpAt: typeof parsed.lastLoginXpAt === 'number' ? parsed.lastLoginXpAt : undefined,
       lastLoginXpGained:
         typeof parsed.lastLoginXpGained === 'number' ? parsed.lastLoginXpGained : undefined,
-      starcoins: typeof parsed.starcoins === 'number' ? parsed.starcoins : fallback.starcoins,
+      starcoins: resolvedStarcoins,
       ownedItemIds: cleanedOwnedItems,
       ownedFurnitureIds: Array.isArray(parsed.ownedFurnitureIds)
         ? Array.from(

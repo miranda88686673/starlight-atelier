@@ -42,6 +42,7 @@ import {
   canonicalCharacterKey,
   cleanCharacterName,
   getLevelProgressMetrics,
+  isInfiniteAdminAccount,
   LOGIN_XP_REWARD,
   MAX_ACCOUNT_LEVEL,
   validateCharacterName,
@@ -409,7 +410,8 @@ export const ProfileAccountView: React.FC<ProfileAccountViewProps> = ({
   const identityChanged =
     canonicalCharacterKey(cleanedCharacterDraft) !==
     canonicalCharacterKey(unifiedAccountName);
-  const hasEnoughForNameChange = playerState.starcoins >= NAME_CHANGE_FEE_SC;
+  const hasEnoughForNameChange =
+    isInfiniteAdminAccount(account) || playerState.starcoins >= NAME_CHANGE_FEE_SC;
 
   const clockFormatted = useMemo(() => {
     try {

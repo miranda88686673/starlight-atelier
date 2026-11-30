@@ -21,6 +21,7 @@ import {
 } from '../types/game';
 import { useGlobalState } from '../core/state/GlobalStateManager';
 import { soundEngine } from '../utils/sound';
+import { isInfiniteAdminAccount } from '../utils/levelSystem';
 import { resilientApiRequest } from '../utils/apiClient';
 import { VipBadge } from './StaffDirectory';
 import { ThreeClothingThumbnail } from './three/ThreeItemThumbnail';
@@ -336,7 +337,9 @@ export const VipCoinsStoreView: React.FC<VipCoinsStoreViewProps> = ({
             <div>
               <p className="text-[11px] text-[#6B645D] leading-none">Seu Saldo Atual</p>
               <p className="font-mono-num text-base font-bold text-[#1C1917] mt-0.5">
-                {starcoins.toLocaleString('pt-BR')} AM
+                {isInfiniteAdminAccount(currentUser)
+                  ? '∞ AM (Infinito)'
+                  : `${starcoins.toLocaleString('pt-BR')} AM`}
               </p>
             </div>
           </div>

@@ -377,6 +377,82 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
       />
 
       <g className={!isWalking && enableIdle ? 'avatar-idle-breathe' : undefined}>
+      {/* 1.5 Camada Traseira de Asas Lendárias (costas, atrás do corpo) */}
+      <g data-layer="asas-tras">
+        {dynAccList
+          .filter(
+            (dynAcc) =>
+              dynAcc.threeSpec?.garmentSilhouette === 'acc_wings' ||
+              dynAcc.id === 'legendary_asas_anjo_negras' ||
+              dynAcc.accessorySlot === 'back',
+          )
+          .map((wingsAcc) => {
+            if (wingsAcc.customLayerPngUrl) {
+              return <React.Fragment key={wingsAcc.id}>{renderCustomPngLayer(wingsAcc)}</React.Fragment>;
+            }
+            const primaryBlack = wingsAcc.swatchColor || '#0E0E13';
+            const secondaryBlack = wingsAcc.secondaryColor || '#1E1B24';
+            const eyeRed = wingsAcc.accentColor || '#EF4444';
+            return (
+              <g key={wingsAcc.id}>
+                {/* Asa Esquerda */}
+                <g>
+                  <animateTransform
+                    attributeName="transform"
+                    type="rotate"
+                    values="0 132 162; -5 132 162; 0 132 162"
+                    dur="2.6s"
+                    repeatCount="indefinite"
+                  />
+                  <path
+                    d="M126,158 C96,120 56,96 24,104 C38,128 36,152 26,174 C44,174 54,190 44,212 C64,208 76,222 70,244 C94,226 112,212 128,196 Z"
+                    fill={primaryBlack}
+                    stroke="#2A2736"
+                    strokeWidth="1.4"
+                  />
+                  <path
+                    d="M122,166 C94,138 64,122 40,128 C54,146 54,166 48,184 C72,182 94,188 122,186 Z"
+                    fill={secondaryBlack}
+                    opacity="0.9"
+                  />
+                  {/* Olho vermelho na ponta da asa esquerda */}
+                  <ellipse cx="32" cy="108" rx="9" ry="5.5" transform="rotate(-18 32 108)" fill="#07070A" stroke="#3F3F46" strokeWidth="1.2" />
+                  <circle cx="32" cy="108" r="4.4" fill={eyeRed} />
+                  <ellipse cx="32" cy="108" rx="1.4" ry="4" fill="#090305" />
+                  <circle cx="30.6" cy="106.5" r="1.1" fill="#FCA5A5" />
+                </g>
+
+                {/* Asa Direita */}
+                <g>
+                  <animateTransform
+                    attributeName="transform"
+                    type="rotate"
+                    values="0 148 162; 5 148 162; 0 148 162"
+                    dur="2.6s"
+                    repeatCount="indefinite"
+                  />
+                  <path
+                    d="M154,158 C184,120 224,96 256,104 C242,128 244,152 254,174 C236,174 226,190 236,212 C216,208 204,222 210,244 C186,226 168,212 152,196 Z"
+                    fill={primaryBlack}
+                    stroke="#2A2736"
+                    strokeWidth="1.4"
+                  />
+                  <path
+                    d="M158,166 C186,138 216,122 240,128 C226,146 226,166 232,184 C208,182 186,188 158,186 Z"
+                    fill={secondaryBlack}
+                    opacity="0.9"
+                  />
+                  {/* Olho vermelho na ponta da asa direita */}
+                  <ellipse cx="248" cy="108" rx="9" ry="5.5" transform="rotate(18 248 108)" fill="#07070A" stroke="#3F3F46" strokeWidth="1.2" />
+                  <circle cx="248" cy="108" r="4.4" fill={eyeRed} />
+                  <ellipse cx="248" cy="108" rx="1.4" ry="4" fill="#090305" />
+                  <circle cx="246.6" cy="106.5" r="1.1" fill="#FCA5A5" />
+                </g>
+              </g>
+            );
+          })}
+      </g>
+
       {/* 2. Camada Traseira do Cabelo (z-index 5) */}
       <g data-layer="cabelo-tras">
         {active.cabelo === 'hair_ondas_mel' && (
@@ -2053,12 +2129,23 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
               </g>
             );
           }
-          if (dynAcc.threeSpec?.garmentSilhouette === 'acc_watch' || dynAcc.id === 'acc_relogio_ouro_atelier' || dynAcc.templateId === 'tpl_relogio') {
+          if (
+            dynAcc.threeSpec?.garmentSilhouette === 'acc_wings' ||
+            dynAcc.id === 'legendary_asas_anjo_negras' ||
+            dynAcc.accessorySlot === 'back'
+          ) {
+            return null;
+          }
+          if (dynAcc.threeSpec?.garmentSilhouette === 'acc_watch' || dynAcc.id === 'acc_relogio_ouro_atelier' || dynAcc.id === 'legendary_relogio_ouro_preto' || dynAcc.templateId === 'tpl_relogio') {
+            const isBlackGold =
+              dynAcc.id === 'legendary_relogio_ouro_preto' ||
+              dynAcc.swatchColor.toLowerCase() === '#111116';
+            const wx = isMasc ? 200.5 : isNeutral ? 202.5 : 204.5;
             return (
               <g key={dynAcc.id}>
-                <rect x={isMasc ? 194 : isNeutral ? 196 : 198} y="245" width="13" height="6" rx="2" fill={dynAcc.secondaryColor || '#B45309'} />
-                <circle cx={isMasc ? 200.5 : isNeutral ? 202.5 : 204.5} cy="248" r="4.5" fill={dynAcc.swatchColor || '#FBBF24'} stroke="#78350F" strokeWidth="1.1" />
-                <circle cx={isMasc ? 200.5 : isNeutral ? 202.5 : 204.5} cy="248" r="1.5" fill="#FFFFFF" />
+                <rect x={isMasc ? 194 : isNeutral ? 196 : 198} y="245" width="13" height="6" rx="2" fill={isBlackGold ? '#111116' : dynAcc.secondaryColor || '#B45309'} stroke={isBlackGold ? '#D4AF37' : undefined} strokeWidth={isBlackGold ? '0.8' : undefined} />
+                <circle cx={wx} cy="248" r="4.8" fill={isBlackGold ? '#09090D' : dynAcc.swatchColor || '#FBBF24'} stroke={isBlackGold ? '#F59E0B' : '#78350F'} strokeWidth="1.3" />
+                <path d={`M${wx},248 L${wx},245.5 M${wx},248 L${wx + 2},248`} stroke={isBlackGold ? '#FBBF24' : '#FFFFFF'} strokeWidth="0.9" strokeLinecap="round" />
               </g>
             );
           }
@@ -2080,20 +2167,54 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
               </g>
             );
           }
-          if (dynAcc.templateId === 'tpl_cetro') {
+          if (dynAcc.threeSpec?.garmentSilhouette === 'acc_scepter' || dynAcc.id === 'legendary_cetro_cristal_raios' || dynAcc.templateId === 'tpl_cetro') {
+            const sx = isMasc ? 202 : 206;
+            const sy = 190;
+            const isLightning = dynAcc.id === 'legendary_cetro_cristal_raios' || dynAcc.pattern === 'neon';
             return (
               <g key={dynAcc.id}>
-                <line x1={isMasc ? 202 : 206} y1="198" x2={isMasc ? 210 : 215} y2="334" stroke="#D97706" strokeWidth="3.2" strokeLinecap="round" />
-                <circle cx={isMasc ? 202 : 206} cy="194" r="8" fill={dynAcc.swatchColor} stroke="#92400E" strokeWidth="1.2" />
-                <circle cx={isMasc ? 202 : 206} cy="194" r="2.5" fill="#FFFFFF" />
+                <line x1={sx} y1="196" x2={sx + 9} y2="334" stroke={isLightning ? '#14141A' : '#D97706'} strokeWidth="3.6" strokeLinecap="round" />
+                {isLightning ? (
+                  <>
+                    {/* Garras pretas e cristal vermelho */}
+                    <path d={`M${sx - 6},197 Q${sx},204 ${sx + 6},197`} fill="none" stroke="#272730" strokeWidth="2" />
+                    <polygon points={`${sx},174 ${sx + 7},188 ${sx},201 ${sx - 7},188`} fill="#EF4444" stroke="#991B1B" strokeWidth="1" />
+                    <polygon points={`${sx},179 ${sx + 3},188 ${sx},196 ${sx - 3},188`} fill="#FCA5A5" />
+                    {/* Raios vermelhos elétricos */}
+                    <polyline points={`${sx - 5},183 ${sx - 14},175 ${sx - 11},168 ${sx - 21},160`} fill="none" stroke="#FF2E4C" strokeWidth="1.6" strokeLinecap="round" />
+                    <polyline points={`${sx + 5},183 ${sx + 15},174 ${sx + 11},166 ${sx + 22},158`} fill="none" stroke="#FF2E4C" strokeWidth="1.6" strokeLinecap="round" />
+                    <polyline points={`${sx},174 ${sx - 4},164 ${sx + 3},156 ${sx - 2},147`} fill="none" stroke="#FF6B81" strokeWidth="1.4" strokeLinecap="round" />
+                  </>
+                ) : (
+                  <>
+                    <circle cx={sx} cy={sy + 4} r="8" fill={dynAcc.swatchColor} stroke="#92400E" strokeWidth="1.2" />
+                    <circle cx={sx} cy={sy + 4} r="2.5" fill="#FFFFFF" />
+                  </>
+                )}
               </g>
             );
           }
-          if (dynAcc.templateId === 'tpl_coroa' || dynAcc.templateId === 'acc_coroa_imperial_vip') {
+          if (dynAcc.threeSpec?.garmentSilhouette === 'acc_crown' || dynAcc.id === 'legendary_coroa_negra_diamantes' || dynAcc.templateId === 'tpl_coroa' || dynAcc.templateId === 'acc_coroa_imperial_vip') {
+            const isBlackRed = dynAcc.id === 'legendary_coroa_negra_diamantes';
             return (
               <g key={dynAcc.id}>
-                <polygon points="116,54 121,34 131,45 140,26 149,45 159,34 164,54" fill={dynAcc.swatchColor} stroke="#B45309" strokeWidth="1.2" />
-                <circle cx="140" cy="42" r="3" fill={dynAcc.accentColor || '#E0F2FE'} />
+                <polygon
+                  points="114,55 120,31 130,44 140,22 150,44 160,31 166,55"
+                  fill={isBlackRed ? '#111116' : dynAcc.swatchColor}
+                  stroke={isBlackRed ? '#27272E' : '#B45309'}
+                  strokeWidth="1.3"
+                />
+                {isBlackRed ? (
+                  <>
+                    <polygon points="140,29 144.5,38 140,47 135.5,38" fill="#EF4444" stroke="#991B1B" strokeWidth="0.7" />
+                    <polygon points="122,40 125,45 122,50 119,45" fill="#EF4444" />
+                    <polygon points="158,40 161,45 158,50 155,45" fill="#EF4444" />
+                    <circle cx="131" cy="50" r="2" fill="#EF4444" />
+                    <circle cx="149" cy="50" r="2" fill="#EF4444" />
+                  </>
+                ) : (
+                  <circle cx="140" cy="42" r="3" fill={dynAcc.accentColor || '#E0F2FE'} />
+                )}
               </g>
             );
           }

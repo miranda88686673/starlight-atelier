@@ -930,23 +930,48 @@ function buildOrnateCrownGroup(
 ): THREE.Group {
   const crown = new THREE.Group();
   const idLower = (item.id || '').toLowerCase();
-  const yearVariant = idLower.includes('2026')
+  const isBlackRedDiamond =
+    idLower.includes('negra') || idLower.includes('diamantes');
+  const yearVariant = isBlackRedDiamond
     ? 4
-    : idLower.includes('2025')
-      ? 3
-      : idLower.includes('2024')
-        ? 2
-        : 1;
+    : idLower.includes('2026')
+      ? 4
+      : idLower.includes('2025')
+        ? 3
+        : idLower.includes('2024')
+          ? 2
+          : 1;
+
+  const frameMat: THREE.Material = isBlackRedDiamond
+    ? new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#0C0C10'),
+        roughness: 0.18,
+        metalness: 0.88,
+        clearcoat: 0.9,
+      })
+    : trimMat;
+
+  const gemMat: THREE.Material = isBlackRedDiamond
+    ? new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#EF4444'),
+        emissive: new THREE.Color('#B91C1C'),
+        emissiveIntensity: 0.72,
+        roughness: 0.05,
+        metalness: 0.12,
+        clearcoat: 1,
+        reflectivity: 1,
+      })
+    : mat;
 
   // Anel principal chanfrado (base dupla)
-  const band = new THREE.Mesh(new THREE.TorusGeometry(baseRadius, baseRadius * 0.13, 12, 32), trimMat);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(baseRadius, baseRadius * 0.13, 12, 32), frameMat);
   band.rotation.x = Math.PI / 2;
   band.castShadow = true;
   crown.add(band);
 
   const upperRing = new THREE.Mesh(
     new THREE.TorusGeometry(baseRadius * 1.04, baseRadius * 0.065, 10, 32),
-    trimMat
+    frameMat
   );
   upperRing.rotation.x = Math.PI / 2;
   upperRing.position.y = baseRadius * 0.16;
@@ -954,10 +979,10 @@ function buildOrnateCrownGroup(
 
   // Forro interno de veludo real
   const velvetMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(item.secondaryColor || '#6D1431'),
+    color: new THREE.Color(isBlackRedDiamond ? '#18050A' : item.secondaryColor || '#6D1431'),
     roughness: 0.85,
     sheen: 1,
-    sheenColor: new THREE.Color(item.accentColor || '#FDE68A'),
+    sheenColor: new THREE.Color(isBlackRedDiamond ? '#EF4444' : item.accentColor || '#FDE68A'),
   });
   const velvetCap = new THREE.Mesh(
     new THREE.SphereGeometry(baseRadius * 0.84, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.45),
@@ -967,7 +992,7 @@ function buildOrnateCrownGroup(
   crown.add(velvetCap);
 
   // Florões / pontas chanfradas em extrusão ao redor da coroa
-  const spireCount = 6 + (yearVariant % 3) * 2;
+  const spireCount = isBlackRedDiamond ? 8 : 6 + (yearVariant % 3) * 2;
   const spireShape = new THREE.Shape();
   spireShape.moveTo(-baseRadius * 0.12, 0);
   spireShape.lineTo(0, baseRadius * (0.48 + yearVariant * 0.04));
@@ -985,7 +1010,7 @@ function buildOrnateCrownGroup(
   for (let i = 0; i < spireCount; i++) {
     const a = (i / spireCount) * Math.PI * 2;
     const isMajor = i % 2 === 0;
-    const spire = new THREE.Mesh(spireGeo, trimMat);
+    const spire = new THREE.Mesh(spireGeo, frameMat);
     const sScale = isMajor ? 1.15 : 0.78;
     spire.scale.set(sScale, sScale, sScale);
     spire.position.set(
@@ -996,32 +1021,41 @@ function buildOrnateCrownGroup(
     spire.lookAt(Math.cos(a) * 4, spire.position.y, Math.sin(a) * 4);
     crown.add(spire);
 
-    // Gema facetada na ponta e no cinturão frontal
+    // Gema/diamante facetado na ponta e no cinturão frontal
     const gem = new THREE.Mesh(
-      new THREE.OctahedronGeometry(baseRadius * (isMajor ? 0.13 : 0.085), 0),
-      mat
+      new THREE.OctahedronGeometry(baseRadius * (isMajor ? 0.135 : 0.095), 0),
+      gemMat
     );
+    if (isBlackRedDiamond) {
+      gem.scale.set(0.95, 1.25, 0.95);
+    }
     gem.position.set(
       Math.cos(a) * baseRadius * 1.03,
-      baseRadius * (isMajor ? 0.56 : 0.08),
+      baseRadius * (isMajor ? 0.58 : 0.09),
       Math.sin(a) * baseRadius * 1.03
     );
     crown.add(gem);
   }
 
-  // Arcos imperiais cruzados e orbe superior (destaque extra para Coroas 2024–2026)
+  // Arcos imperiais cruzados e orbe/diamante superior
   if (yearVariant >= 2) {
     const archCount = yearVariant >= 4 ? 4 : 2;
     for (let k = 0; k < archCount; k++) {
       const arch = new THREE.Mesh(
         new THREE.TorusGeometry(baseRadius * 0.92, baseRadius * 0.045, 8, 22, Math.PI),
-        trimMat
+        frameMat
       );
       arch.rotation.y = (k / archCount) * Math.PI;
       arch.position.y = baseRadius * 0.2;
       crown.add(arch);
     }
-    const apexOrb = new THREE.Mesh(new THREE.OctahedronGeometry(baseRadius * 0.19, 1), mat);
+    const apexOrb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(baseRadius * 0.21, isBlackRedDiamond ? 0 : 1),
+      gemMat
+    );
+    if (isBlackRedDiamond) {
+      apexOrb.scale.set(0.9, 1.35, 0.9);
+    }
     apexOrb.position.y = baseRadius * 1.18;
     crown.add(apexOrb);
   }
@@ -2067,13 +2101,14 @@ function attachOutfitNodes(params: {
       bag.rotation.y = Math.PI / 2;
       attachClothing('acessorios', targets.handR, bag);
     } else if (sil === 'acc_scepter') {
-      const scepter = new THREE.Group();
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.007, 0.58, 10), trimMat);
-      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.034, 0), mat);
-      orb.position.y = 0.3;
-      scepter.add(rod, orb);
-      scepter.rotation.x = 0.25;
+      const scepter = buildLightningCrystalScepter3DGroup(accItem, mat, secMat, trimMat);
+      scepter.rotation.x = 0.44;
+      scepter.rotation.z = -0.12;
       attachClothing('acessorios', targets.handR, scepter);
+    } else if (sil === 'acc_wings') {
+      const wings = buildBlackAngelWings3DGroup(accItem);
+      wings.position.set(0, m.torsoH * 0.74, -m.chestDepth * 0.56);
+      attachClothing('acessorios', targets.torso, wings);
     } else if (sil === 'acc_earrings') {
       const earGroup = new THREE.Group();
       for (const side of [-1, 1]) {
@@ -2102,7 +2137,7 @@ function attachOutfitNodes(params: {
       tiger.position.set(0.62, 0, 0);
       attachClothing('acessorios', targets.root, tiger);
     } else {
-      const watchGrp = buildGoldWatchWristGroup(mat, secMat, trimMat);
+      const watchGrp = buildGoldWatchWristGroup(mat, secMat, trimMat, accItem);
       attachClothing('acessorios', targets.wristL, watchGrp);
     }
   }
@@ -2157,32 +2192,362 @@ function buildEyepatch3DGroup(
 function buildGoldWatchWristGroup(
   mat: THREE.Material,
   secMat: THREE.Material,
-  trimMat: THREE.Material
+  trimMat: THREE.Material,
+  item?: ClothingItem
 ): THREE.Group {
   const watchGrp = new THREE.Group();
-  const band = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 8, 20), mat);
+  const idLower = (item?.id || '').toLowerCase();
+  const isGoldAndBlack =
+    idLower.includes('ouro_preto') ||
+    idLower.includes('preto') ||
+    item?.swatchColor?.toLowerCase() === '#111116';
+
+  const bandMat: THREE.Material = isGoldAndBlack
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0x101015,
+        roughness: 0.28,
+        metalness: 0.48,
+        clearcoat: 0.6,
+      })
+    : mat;
+
+  const goldMat: THREE.Material = isGoldAndBlack
+    ? new THREE.MeshStandardMaterial({
+        color: 0xf5b324,
+        emissive: 0x6b4404,
+        emissiveIntensity: 0.16,
+        metalness: 0.94,
+        roughness: 0.16,
+      })
+    : trimMat;
+
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 8, 22), bandMat);
   band.rotation.x = Math.PI / 2;
 
-  const caseOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.01, 18), trimMat);
+  if (isGoldAndBlack) {
+    // Elos centrais dourados ao redor da pulseira preta
+    for (let k = 0; k < 6; k++) {
+      const angle = (k / 6) * Math.PI * 2;
+      const link = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, 0.012), goldMat);
+      link.position.set(Math.cos(angle) * 0.032, 0, Math.sin(angle) * 0.032);
+      link.rotation.y = -angle;
+      watchGrp.add(link);
+    }
+  }
+
+  const caseOuter = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0185, 0.0185, 0.011, 20),
+    goldMat
+  );
   caseOuter.rotation.z = Math.PI / 2;
   caseOuter.position.set(-0.036, 0, 0);
 
   const faceMat = new THREE.MeshStandardMaterial({
-    color: 0xfef3c7,
-    emissive: 0xfde68a,
-    emissiveIntensity: 0.14,
-    roughness: 0.2,
+    color: isGoldAndBlack ? 0x09090d : 0xfef3c7,
+    emissive: isGoldAndBlack ? 0x1c1405 : 0xfde68a,
+    emissiveIntensity: isGoldAndBlack ? 0.22 : 0.14,
+    roughness: 0.18,
   });
-  const dialFace = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.011, 16), faceMat);
+  const dialFace = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.012, 18), faceMat);
   dialFace.rotation.z = Math.PI / 2;
-  dialFace.position.set(-0.0365, 0, 0);
+  dialFace.position.set(-0.0366, 0, 0);
 
-  const crownKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.006, 8), secMat);
-  crownKnob.position.set(-0.036, 0, 0.019);
+  if (isGoldAndBlack) {
+    // Ponteiros e marcadores em ouro sobre mostrador preto
+    const handA = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.009, 0.002), goldMat);
+    handA.position.set(-0.043, 0.003, 0.002);
+    handA.rotation.x = 0.55;
+    const handB = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.007, 0.002), goldMat);
+    handB.position.set(-0.043, 0.002, -0.003);
+    handB.rotation.x = -0.8;
+    const centerPin = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 8, 8), goldMat);
+    centerPin.position.set(-0.043, 0, 0);
+    watchGrp.add(handA, handB, centerPin);
+  }
+
+  const crownKnob = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0032, 0.0032, 0.007, 8),
+    isGoldAndBlack ? goldMat : secMat
+  );
+  crownKnob.position.set(-0.036, 0, 0.02);
   crownKnob.rotation.x = Math.PI / 2;
 
   watchGrp.add(band, caseOuter, dialFace, crownKnob);
   return watchGrp;
+}
+
+/** Constrói grandes asas articuladas de anjo negro com 1 olho vermelho brilhante na ponta de cada asa */
+function buildBlackAngelWings3DGroup(item: ClothingItem): THREE.Group {
+  const wingsGroup = new THREE.Group();
+  wingsGroup.name = 'BlackAngelWings';
+
+  const primaryFeatherMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(item.swatchColor || '#0D0D12'),
+    roughness: 0.42,
+    metalness: 0.22,
+    sheen: 0.9,
+    sheenColor: new THREE.Color('#272738'),
+    side: THREE.DoubleSide,
+  });
+
+  const secondaryFeatherMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(item.secondaryColor || '#1A1822'),
+    roughness: 0.36,
+    metalness: 0.28,
+    sheen: 1.0,
+    sheenColor: new THREE.Color('#3F2E3E'),
+    side: THREE.DoubleSide,
+  });
+
+  const darkBoneMat = new THREE.MeshPhysicalMaterial({
+    color: 0x09090d,
+    roughness: 0.24,
+    metalness: 0.72,
+    clearcoat: 0.8,
+  });
+
+  const eyeRedMat = new THREE.MeshStandardMaterial({
+    color: 0xff2438,
+    emissive: 0xdc2626,
+    emissiveIntensity: 1.15,
+    roughness: 0.12,
+    metalness: 0.1,
+  });
+
+  const eyeAuraMat = new THREE.MeshBasicMaterial({
+    color: 0xef4444,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+  });
+
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x060204 });
+
+  // Geometria de pena esculpida
+  const featherShape = new THREE.Shape();
+  featherShape.moveTo(0, 0);
+  featherShape.quadraticCurveTo(0.042, -0.14, 0.022, -0.34);
+  featherShape.quadraticCurveTo(0, -0.42, -0.022, -0.34);
+  featherShape.quadraticCurveTo(-0.042, -0.14, 0, 0);
+  const featherGeo = new THREE.ExtrudeGeometry(featherShape, {
+    depth: 0.008,
+    bevelEnabled: true,
+    bevelThickness: 0.0025,
+    bevelSize: 0.0025,
+    bevelSegments: 2,
+  });
+  featherGeo.center();
+
+  // Placa dorsal central de encaixe
+  const harness = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 1), darkBoneMat);
+  harness.scale.set(1.1, 1.35, 0.45);
+  wingsGroup.add(harness);
+
+  for (const side of [-1, 1] as const) {
+    const wingPivot = new THREE.Group();
+    wingPivot.userData.isAngelWing = side;
+    wingPivot.position.set(side * 0.052, 0.02, -0.01);
+    wingPivot.rotation.y = side * -0.22;
+
+    // Arco estrutural superior da asa (osso até a ponta)
+    const archCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(side * 0.22, 0.21, -0.03),
+      new THREE.Vector3(side * 0.48, 0.33, -0.06),
+      new THREE.Vector3(side * 0.72, 0.39, -0.02),
+    ]);
+    const archGeo = new THREE.TubeGeometry(archCurve, 20, 0.017, 10, false);
+    const archMesh = new THREE.Mesh(archGeo, darkBoneMat);
+    archMesh.castShadow = true;
+    wingPivot.add(archMesh);
+
+    // Camada 1: 10 penas primárias longas (envergadura grande)
+    for (let i = 0; i < 10; i++) {
+      const t = i / 9;
+      const pt = archCurve.getPoint(0.16 + t * 0.84);
+      const feather = new THREE.Mesh(featherGeo, primaryFeatherMat);
+      const lenScale = 0.78 + Math.sin(t * Math.PI * 0.82) * 0.65 + t * 0.32;
+      feather.scale.set(1.05, lenScale, 0.9);
+      feather.position.set(
+        pt.x + side * (0.04 + t * 0.06),
+        pt.y - 0.16 * lenScale,
+        pt.z - 0.008 * (i % 2)
+      );
+      feather.rotation.z = side * (0.28 + t * 0.68);
+      feather.rotation.y = side * -0.08;
+      feather.castShadow = true;
+      wingPivot.add(feather);
+    }
+
+    // Camada 2: 8 penas secundárias de preenchimento
+    for (let i = 0; i < 8; i++) {
+      const t = i / 7;
+      const pt = archCurve.getPoint(0.1 + t * 0.78);
+      const feather = new THREE.Mesh(featherGeo, secondaryFeatherMat);
+      const lenScale = 0.56 + Math.sin(t * Math.PI * 0.85) * 0.35;
+      feather.scale.set(0.92, lenScale, 1.0);
+      feather.position.set(
+        pt.x + side * 0.02,
+        pt.y - 0.11 * lenScale,
+        pt.z + 0.012
+      );
+      feather.rotation.z = side * (0.22 + t * 0.55);
+      wingPivot.add(feather);
+    }
+
+    // Camada 3: 6 penas superiores perto do arco
+    for (let i = 0; i < 6; i++) {
+      const t = i / 5;
+      const pt = archCurve.getPoint(0.08 + t * 0.68);
+      const feather = new THREE.Mesh(featherGeo, primaryFeatherMat);
+      feather.scale.set(0.75, 0.42 + t * 0.14, 1.05);
+      feather.position.set(pt.x, pt.y - 0.055, pt.z - 0.012);
+      feather.rotation.z = side * (0.35 + t * 0.48);
+      wingPivot.add(feather);
+    }
+
+    // 1 Olho Vermelho Brilhante na ponta de cada asa (visível de frente e de costas)
+    const tipGroup = new THREE.Group();
+    tipGroup.position.set(side * 0.73, 0.395, -0.015);
+
+    const eyeSocket = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.009, 10, 24), darkBoneMat);
+    eyeSocket.scale.set(1.22, 0.9, 1.15);
+    tipGroup.add(eyeSocket);
+
+    const eyeball = new THREE.Mesh(new THREE.SphereGeometry(0.036, 16, 14), eyeRedMat);
+    eyeball.scale.set(1.16, 0.86, 0.72);
+    tipGroup.add(eyeball);
+
+    // Pupila vertical visível tanto pela frente quanto pelas costas
+    const pupilSlit = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.042, 0.056), pupilMat);
+    tipGroup.add(pupilSlit);
+
+    const eyeAura = new THREE.Mesh(new THREE.RingGeometry(0.046, 0.072, 24), eyeAuraMat);
+    eyeAura.userData.isGlowingWingEye = true;
+    tipGroup.add(eyeAura);
+
+    wingPivot.add(tipGroup);
+    wingsGroup.add(wingPivot);
+  }
+
+  return wingsGroup;
+}
+
+/** Constrói cetro negro com cristal vermelho na ponta que dispara raios elétricos */
+function buildLightningCrystalScepter3DGroup(
+  item: ClothingItem,
+  mat: THREE.Material,
+  secMat: THREE.Material,
+  trimMat: THREE.Material
+): THREE.Group {
+  const scepter = new THREE.Group();
+  const idLower = (item.id || '').toLowerCase();
+  const isLightning =
+    idLower.includes('raios') ||
+    idLower.includes('cristal') ||
+    item.pattern === 'neon';
+
+  if (!isLightning) {
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.007, 0.58, 10), trimMat);
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.034, 0), mat);
+    orb.position.y = 0.3;
+    scepter.add(rod, orb);
+    return scepter;
+  }
+
+  const obsidianMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(item.secondaryColor || '#0D0D12'),
+    roughness: 0.2,
+    metalness: 0.8,
+    clearcoat: 0.85,
+  });
+
+  const darkAccentMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(item.accentColor || '#1C1C26'),
+    roughness: 0.25,
+    metalness: 0.9,
+  });
+
+  const crystalMat = new THREE.MeshPhysicalMaterial({
+    color: 0xff1f3d,
+    emissive: 0xdc2626,
+    emissiveIntensity: 0.95,
+    roughness: 0.06,
+    metalness: 0.15,
+    clearcoat: 1,
+    transparent: true,
+    opacity: 0.92,
+  });
+
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xff8095 });
+
+  const lightningMat = new THREE.MeshBasicMaterial({
+    color: 0xff3b5c,
+  });
+
+  // Haste longa preta em obsidiana com ponteira inferior
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.008, 0.58, 12), obsidianMat);
+  rod.position.y = 0.06;
+  rod.castShadow = true;
+  scepter.add(rod);
+
+  const bottomTip = new THREE.Mesh(new THREE.ConeGeometry(0.01, 0.055, 8), darkAccentMat);
+  bottomTip.rotation.x = Math.PI;
+  bottomTip.position.y = -0.255;
+  scepter.add(bottomTip);
+
+  for (const ry of [-0.08, 0.12, 0.32]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.015, 0.004, 8, 16), darkAccentMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = ry;
+    scepter.add(ring);
+  }
+
+  // Garras negras segurando o cristal vermelho no topo
+  for (let c = 0; c < 4; c++) {
+    const ang = (c / 4) * Math.PI * 2;
+    const clawCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.cos(ang) * 0.012, 0.32, Math.sin(ang) * 0.012),
+      new THREE.Vector3(Math.cos(ang) * 0.042, 0.37, Math.sin(ang) * 0.042),
+      new THREE.Vector3(Math.cos(ang) * 0.026, 0.43, Math.sin(ang) * 0.026),
+    ]);
+    const claw = new THREE.Mesh(new THREE.TubeGeometry(clawCurve, 10, 0.0045, 6, false), obsidianMat);
+    scepter.add(claw);
+  }
+
+  // Cristal vermelho facetado na ponta
+  const crystalHolder = new THREE.Group();
+  crystalHolder.position.y = 0.415;
+
+  const crystalOuter = new THREE.Mesh(new THREE.OctahedronGeometry(0.04, 0), crystalMat);
+  crystalOuter.scale.set(0.84, 1.65, 0.84);
+  const crystalCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.02, 0), coreMat);
+  crystalCore.scale.set(0.8, 1.5, 0.8);
+  crystalHolder.add(crystalOuter, crystalCore);
+
+  // Raios elétricos vermelhos saindo do cristal
+  for (let b = 0; b < 6; b++) {
+    const angle = (b / 6) * Math.PI * 2;
+    const tilt = 0.45 + (b % 2) * 0.35;
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
+    const boltCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(dx * 0.045, 0.032 * tilt, dz * 0.045),
+      new THREE.Vector3(dx * 0.072 + dz * 0.025, 0.068 * tilt, dz * 0.072 - dx * 0.025),
+      new THREE.Vector3(dx * 0.12 - dz * 0.018, 0.092 * tilt, dz * 0.12 + dx * 0.018),
+      new THREE.Vector3(dx * 0.165, 0.125 * tilt, dz * 0.165),
+    ]);
+    const bolt = new THREE.Mesh(
+      new THREE.TubeGeometry(boltCurve, 12, 0.0034, 5, false),
+      lightningMat
+    );
+    bolt.userData.isScepterLightningBolt = b;
+    crystalHolder.add(bolt);
+  }
+
+  scepter.add(crystalHolder);
+  return scepter;
 }
 
 function buildFlyingDragon3DGroup(
@@ -2522,6 +2887,21 @@ export function animateAvatarCompanions(root: THREE.Object3D, timeSec: number): 
     } else if (obj.userData?.isTigerHead) {
       obj.rotation.y = Math.sin(timeSec * 2.2) * 0.08;
       obj.rotation.x = Math.sin(timeSec * 6.8) * 0.05;
+    } else if (typeof obj.userData?.isAngelWing === 'number') {
+      const side = obj.userData.isAngelWing as number;
+      const flap = Math.sin(timeSec * 2.8) * 0.24;
+      obj.rotation.y = side * (-0.22 + flap);
+      obj.rotation.z = side * (0.04 + Math.cos(timeSec * 2.8) * 0.08);
+    } else if (obj.userData?.isGlowingWingEye) {
+      const pulse = 1 + Math.sin(timeSec * 4.5) * 0.14;
+      obj.scale.setScalar(pulse);
+    } else if (typeof obj.userData?.isScepterLightningBolt === 'number') {
+      const idx = obj.userData.isScepterLightningBolt as number;
+      const wave = Math.sin(timeSec * 16 + idx * 1.9);
+      obj.visible = wave > -0.35;
+      const pulseScale = 0.85 + Math.abs(Math.cos(timeSec * 12 + idx)) * 0.35;
+      obj.scale.setScalar(pulseScale);
+      obj.rotation.y = Math.sin(timeSec * 7 + idx) * 0.22;
     }
   });
 }
@@ -2599,11 +2979,14 @@ export function buildStandaloneItem3D(
       crown.position.y = -0.025;
       grp.add(crown);
     } else if (sil === 'acc_scepter') {
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.01, 0.48, 12), trimMat);
-      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), mat);
-      orb.position.y = 0.26;
-      grp.add(rod, orb);
-      grp.rotation.z = -0.35;
+      const scepter = buildLightningCrystalScepter3DGroup(item, mat, secMat, trimMat);
+      scepter.position.y = -0.1;
+      scepter.rotation.z = -0.3;
+      grp.add(scepter);
+    } else if (sil === 'acc_wings') {
+      const wings = buildBlackAngelWings3DGroup(item);
+      wings.scale.setScalar(0.72);
+      grp.add(wings);
     } else if (sil === 'acc_eyepatch') {
       const cup = new THREE.Mesh(
         new THREE.SphereGeometry(0.095, 18, 16, 0, Math.PI * 2, 0, Math.PI * 0.56),
@@ -2629,7 +3012,7 @@ export function buildStandaloneItem3D(
       strap.position.set(0.02, 0.04, -0.04);
       grp.add(cup, rim, gem, strap);
     } else if (sil === 'acc_watch') {
-      const watch = buildGoldWatchWristGroup(mat, secMat, trimMat);
+      const watch = buildGoldWatchWristGroup(mat, secMat, trimMat, item);
       watch.scale.setScalar(3.4);
       watch.rotation.y = Math.PI * 0.42;
       watch.rotation.x = 0.25;

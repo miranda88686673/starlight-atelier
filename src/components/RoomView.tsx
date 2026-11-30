@@ -131,6 +131,7 @@ import {
   subscribeRemoteSync,
 } from '../core/state/socketBridge';
 import { resolveCoreStaffRole } from '../core/security/RoleGuard';
+import { isInfiniteAdminAccount } from '../utils/levelSystem';
 import {
   Room3DViewport,
   type ProjectedDjScreenRect,
@@ -1376,7 +1377,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
       setJobFormError('Defina uma taxa de AM maior que 0 para realizar o pagamento.');
       return;
     }
-    if (playerState.starcoins < emp.wage) {
+    if (!isInfiniteAdminAccount(currentUser) && playerState.starcoins < emp.wage) {
       setJobFormError(`Saldo insuficiente (${playerState.starcoins.toLocaleString('pt-BR')} AM) para pagar ${emp.wage.toLocaleString('pt-BR')} AM.`);
       return;
     }
@@ -4832,7 +4833,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
                         <span className="text-[11px] font-semibold text-[#6B645D]">
                           Seu saldo:{' '}
                           <strong className="font-mono-num text-[#B45309]">
-                            {playerState.starcoins.toLocaleString('pt-BR')} AM
+                            {isInfiniteAdminAccount(currentUser)
+                              ? '∞ AM (Infinito)'
+                              : `${playerState.starcoins.toLocaleString('pt-BR')} AM`}
                           </strong>
                         </span>
                       </div>

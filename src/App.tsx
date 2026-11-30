@@ -11,9 +11,10 @@
  */
 
 import { useMemo, useRef, useState } from 'react';
-import { Coins, LogOut, Megaphone, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
-import type { LoginXpAwardResult } from './utils/levelSystem';
+import { Coins, LogOut, Megaphone, Sparkles, Trophy, Volume2, VolumeX, X } from 'lucide-react';
+import { isInfiniteAdminAccount, type LoginXpAwardResult } from './utils/levelSystem';
 import { CountryFlag } from './components/CountryFlag';
+import { AchievementsModal } from './components/AchievementsModal';
 import { LoginModal } from './components/LoginModal';
 import { MeDollStudio } from './components/MeDollStudio';
 import { MercadoView } from './components/MercadoView';
@@ -32,6 +33,7 @@ import { SuiteRoom } from './components/SuiteRoom';
 import { VipCoinsStoreView } from './components/VipCoinsStoreView';
 import { VisitorProfileModal } from './components/VisitorProfileModal';
 import { ThreeSceneProvider } from './components/three/ThreeSceneProvider';
+import { ThreeCharacterStudio } from './components/ThreeCharacterStudio';
 import { useFirebase } from './context/FirebaseContext';
 import { useGameRealtime } from './context/GameRealtimeContext';
 import { getActiveSyncSocket } from './core/state/socketBridge';
@@ -120,6 +122,7 @@ export default function App() {
     publishNewsPost,
   } = useGameRealtime();
   const { firebaseUser, signOutFirebase } = useFirebase();
+  const isInfiniteAdmin = isInfiniteAdminAccount(currentUser);
 
   const [activeTab, setActiveTab] = useState<GameTab>('medoll');
   const [staffSubTab, setStaffSubTab] = useState<StaffPanelSubTab | undefined>(undefined);
@@ -137,6 +140,7 @@ export default function App() {
     null,
   );
   const [loginXpToast, setLoginXpToast] = useState<LoginXpAwardResult | null>(null);
+  const [showAchievementsModal, setShowAchievementsModal] = useState(false);
   const loginXpTimerRef = useRef<number | null>(null);
 
   const navItems = useMemo<Array<{ id: GameTab; label: string }>>(
@@ -150,6 +154,7 @@ export default function App() {
       { id: 'noticias', label: 'Notícias' },
       { id: 'vip_loja', label: 'Loja Premium' },
       { id: 'modtools', label: 'Moderação' },
+      { id: 'estudio_3d', label: 'Estúdio 3D' },
     ],
     [],
   );
@@ -309,13 +314,13 @@ export default function App() {
     }
 
     setPlayerState((prev) => {
-      if (prev.ownedItemIds.includes(item.id) || prev.starcoins < item.price) {
+      if (prev.ownedItemIds.includes(item.id) || (!isInfiniteAdmin && prev.starcoins < item.price)) {
         return prev;
       }
       soundEngine.playPurchase();
       return {
         ...prev,
-        starcoins: prev.starcoins - item.price,
+        starcoins: isInfiniteAdmin ? Math.max(99_999_999, prev.starcoins) : prev.starcoins - item.price,
         ownedItemIds: [...prev.ownedItemIds, item.id],
       };
     });
@@ -325,13 +330,13 @@ export default function App() {
     if (furn.isVipOnly && !accountIsVip) return;
     setPlayerState((prev) => {
       const owned = prev.ownedFurnitureIds ?? [];
-      if (owned.includes(furn.id) || prev.starcoins < furn.price) {
+      if (owned.includes(furn.id) || (!isInfiniteAdmin && prev.starcoins < furn.price)) {
         return prev;
       }
       soundEngine.playPurchase();
       return {
         ...prev,
-        starcoins: prev.starcoins - furn.price,
+        starcoins: isInfiniteAdmin ? Math.max(99_999_999, prev.starcoins) : prev.starcoins - furn.price,
         ownedFurnitureIds: [...owned, furn.id],
       };
     });
@@ -341,13 +346,13 @@ export default function App() {
     if (roomTpl.isVipOnly && !accountIsVip) return;
     setPlayerState((prev) => {
       const owned = prev.ownedRoomTemplateIds ?? [];
-      if (owned.includes(roomTpl.id) || prev.starcoins < roomTpl.price) {
+      if (owned.includes(roomTpl.id) || (!isInfiniteAdmin && prev.starcoins < roomTpl.price)) {
         return prev;
       }
       soundEngine.playPurchase();
       return {
         ...prev,
-        starcoins: prev.starcoins - roomTpl.price,
+        starcoins: isInfiniteAdmin ? Math.max(99_999_999, prev.starcoins) : prev.starcoins - roomTpl.price,
         ownedRoomTemplateIds: [...owned, roomTpl.id],
       };
     });
@@ -357,13 +362,13 @@ export default function App() {
     if (wp.isVipOnly && !accountIsVip) return;
     setPlayerState((prev) => {
       const owned = prev.ownedWallpaperIds ?? [];
-      if (owned.includes(wp.id) || prev.starcoins < wp.price) {
+      if (owned.includes(wp.id) || (!isInfiniteAdmin && prev.starcoins < wp.price)) {
         return prev;
       }
       soundEngine.playPurchase();
       return {
         ...prev,
-        starcoins: prev.starcoins - wp.price,
+        starcoins: isInfiniteAdmin ? Math.max(99_999_999, prev.starcoins) : prev.starcoins - wp.price,
         ownedWallpaperIds: [...owned, wp.id],
       };
     });
@@ -1412,13 +1417,33 @@ export default function App() {
               {accountIsVip && <VipBadge compact />}
             </button>
 
+            <button
+              type="button"
+              onClick={() => setShowAchievementsModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-xs font-semibold text-amber-700 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Abrir Conquistas e Marcos"
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="hidden sm:inline">Conquistas</span>
+            </button>
+
             <div
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#FAF8F5] border border-[#E6E0D8] text-xs font-semibold text-[#1C1917] whitespace-nowrap shrink-0"
-              title="Saldo disponível na conta"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 border ${
+                isInfiniteAdmin
+                  ? 'bg-gradient-to-r from-[#FFFBEB] to-[#FAF5FF] border-amber-400/70 text-[#78350F]'
+                  : 'bg-[#FAF8F5] border-[#E6E0D8] text-[#1C1917]'
+              }`}
+              title={
+                isInfiniteAdmin
+                  ? 'Moeda Premium Infinita (Conta Administradora)'
+                  : 'Saldo disponível na conta'
+              }
             >
               <Coins className="w-3.5 h-3.5 text-[#C6922B] shrink-0" />
               <span className="font-mono-num">
-                {playerState.starcoins.toLocaleString('pt-BR')} AM
+                {isInfiniteAdmin
+                  ? '∞ AM (Infinito)'
+                  : `${playerState.starcoins.toLocaleString('pt-BR')} AM`}
               </span>
             </div>
 
@@ -1589,6 +1614,7 @@ export default function App() {
             soldOutItemIds={worldState.soldOutItemIds ?? []}
             legendaryLaunchTimestamps={worldState.legendaryLaunchTimestamps}
             starcoins={playerState.starcoins}
+            isInfiniteAdmin={isInfiniteAdmin}
             isAccountVip={accountIsVip}
             bodyGender={playerState.avatarGender}
             onBuyItem={handleBuyItem}
@@ -1695,6 +1721,10 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'estudio_3d' && (
+          <ThreeCharacterStudio />
+        )}
+
         {activeTab === 'modtools' && (
           <ModPanel
             currentUser={currentUser}
@@ -1787,6 +1817,15 @@ export default function App() {
           onVisitSuite={handleVisitSuiteFromProfile}
           onGoToRoom={handleGoToRoomFromProfile}
           onClose={() => setPublicProfileTarget(null)}
+        />
+      )}
+
+      {/* Modal de Conquistas */}
+      {showAchievementsModal && (
+        <AchievementsModal
+          player={playerState}
+          onUpdatePlayer={setPlayerState}
+          onClose={() => setShowAchievementsModal(false)}
         />
       )}
     </div>
