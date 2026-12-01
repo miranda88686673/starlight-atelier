@@ -107,7 +107,10 @@ import {
   syncRoomDjStateToFirestore,
 } from '../firebase';
 import {
+  DEFAULT_GLOBAL_ROOM_ID,
   clearRoomChatMessagesRtdb,
+  getMultiplayerDiagnostics,
+  normalizeRoomId,
   publishCustomRoomRtdb,
   publishRoomChatMessage,
   publishRoomDjTrackRtdb,
@@ -115,9 +118,11 @@ import {
   removeCustomRoomRtdb,
   removeRoomPlayerPresence,
   subscribeCustomRoomsRtdb,
+  subscribeMultiplayerDiagnostics,
   subscribeRoomChatMessages,
   subscribeRoomDjTrackRtdb,
   subscribeRoomPlayers,
+  type MultiplayerDiagnostics,
 } from '../services/realtimeMultiplayer';
 import { useFirebase } from '../context/FirebaseContext';
 import {
@@ -396,13 +401,14 @@ export const RoomView: React.FC<RoomViewProps> = ({
 
   const resolvedInitialRoom = useMemo(() => {
     const savedId = getSavedCurrentRoomId(currentUser.id);
+    const normalizedSavedId = savedId ? normalizeRoomId(savedId) : null;
     const mergedGlobals = GLOBAL_ROOMS.map((g) => {
       const override = snapshot.officialOverrides?.[g.id];
       return override ? { ...g, ...override } : g;
     });
     const availableRooms = [...mergedGlobals, ...snapshot.customRooms];
-    if (savedId) {
-      const found = availableRooms.find((r) => r.id === savedId);
+    if (normalizedSavedId) {
+      const found = availableRooms.find((r) => r.id === normalizedSavedId);
       if (found) {
         const isCreator =
           (Boolean(found.creatorUsername) &&
@@ -414,8 +420,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
         }
       }
     }
+    // Sala Global Única Compartilhada por Padrão para todos os PCs
     return (
-      mergedGlobals.find((r) => (r.serverRegion ?? 'BR') === initialServer) ??
+      mergedGlobals.find((r) => r.id === DEFAULT_GLOBAL_ROOM_ID) ??
       mergedGlobals[0]
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -490,6 +497,15 @@ export const RoomView: React.FC<RoomViewProps> = ({
     Record<string, RoomChatMessage[]>
   >({});
   const [rtdbCustomRooms, setRtdbCustomRooms] = useState<RoomDef[]>([]);
+  const [multiplayerDiag, setMultiplayerDiag] = useState<MultiplayerDiagnostics>(
+    getMultiplayerDiagnostics,
+  );
+
+  useEffect(() => {
+    return subscribeMultiplayerDiagnostics((diag) => {
+      setMultiplayerDiag({ ...diag });
+    });
+  }, []);
 
   const [clickMarker, setClickMarker] = useState<{ x: number; y: number } | null>(null);
   const clickMarkerTimerRef = useRef<number | null>(null);
@@ -891,9 +907,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
   useEffect(() => {
     const roomStillExists = allRooms.some((r) => r.id === activeRoomId);
     if (!roomStillExists) {
-      activeRoomIdRef.current = 'lounge_party';
-      saveCurrentRoomId(currentUser.id, 'lounge_party');
-      setActiveRoomId('lounge_party');
+      activeRoomIdRef.current = DEFAULT_GLOBAL_ROOM_ID;
+      saveCurrentRoomId(currentUser.id, DEFAULT_GLOBAL_ROOM_ID);
+      setActiveRoomId(DEFAULT_GLOBAL_ROOM_ID);
       setRoomAlert('A sala anterior foi encerrada pelo anfitrião.');
       return;
     }
@@ -905,9 +921,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
         Date.now() - k.at < 15_000,
     );
     if (latestKick) {
-      activeRoomIdRef.current = 'lounge_party';
-      saveCurrentRoomId(currentUser.id, 'lounge_party');
-      setActiveRoomId('lounge_party');
+      activeRoomIdRef.current = DEFAULT_GLOBAL_ROOM_ID;
+      saveCurrentRoomId(currentUser.id, DEFAULT_GLOBAL_ROOM_ID);
+      setActiveRoomId(DEFAULT_GLOBAL_ROOM_ID);
       setRoomAlert(
         `Você foi removida da sala pelo anfitrião ${latestKick.byUsername}.`,
       );
@@ -1142,7 +1158,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
       setSnapshot(updated);
     }
 
-    if (!isMyWalking || now - lastRtdbPosAtRef.current >= 120) {
+    if (!isMyWalking || now - lastRtdbPosAtRef.current >= 80) {
       lastRtdbPosAtRef.current = now;
       void publishRoomPlayerPresence(activeRoomId, myPresence);
     }
@@ -1167,6 +1183,17 @@ export const RoomView: React.FC<RoomViewProps> = ({
     currentUser.username,
     currentUser.role,
   ]);
+
+  // Heartbeat periódico (10s) para manter o avatar presente e vivo na nuvem mesmo quando parado
+  useEffect(() => {
+    if (hasExitedRoom || !activeRoomId) return;
+    const heartbeatTimer = window.setInterval(() => {
+      if (!isMyWalkingRef.current && !hasExitedRoomRef.current) {
+        void publishRoomPlayerPresence(activeRoomId, buildMyPresenceRef.current());
+      }
+    }, 10_000);
+    return () => window.clearInterval(heartbeatTimer);
+  }, [activeRoomId, hasExitedRoom]);
 
   const resolveWalkablePoint = (
     rawX: number,
@@ -1622,10 +1649,10 @@ export const RoomView: React.FC<RoomViewProps> = ({
     const nextSnap = deleteCustomRoom(deletedRoomId, channelRef.current);
     void removeCustomRoomRtdb(deletedRoomId);
     setConfirmCloseRoom(false);
-    activeRoomIdRef.current = 'lounge_party';
-    saveCurrentRoomId(currentUser.id, 'lounge_party');
+    activeRoomIdRef.current = DEFAULT_GLOBAL_ROOM_ID;
+    saveCurrentRoomId(currentUser.id, DEFAULT_GLOBAL_ROOM_ID);
     const updatedSnap = upsertAvatarPresence(
-      buildMyPresence(myPosRef.current, 'lounge_party'),
+      buildMyPresence(myPosRef.current, DEFAULT_GLOBAL_ROOM_ID),
       channelRef.current,
     );
     setSnapshot({ ...nextSnap, presences: updatedSnap.presences });
@@ -3430,6 +3457,33 @@ export const RoomView: React.FC<RoomViewProps> = ({
                 </span>
                 <span>Servidor {activeRoomServer}</span>
               </span>
+              {/* Indicador de Diagnóstico Multiplayer Global em Tempo Real (Cross-PC) */}
+              <div
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-xs font-semibold border shadow-2xs ${
+                  multiplayerDiag.connected
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                    : 'bg-amber-50 text-amber-800 border-amber-300'
+                }`}
+                title={`Multiplayer Global: ${multiplayerDiag.modeLabel} · Sala ID: ${activeRoomId} · ${avatarsInRoom.length} jogador(es) sincronizado(s)`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    multiplayerDiag.connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                  }`}
+                />
+                <span className="font-bold">
+                  {multiplayerDiag.connected ? 'Conectado (Nuvem)' : 'Modo Local'}
+                </span>
+                <span className="text-stone-300 font-normal">·</span>
+                <span className="font-mono text-[11px] font-bold text-stone-700">
+                  {activeRoomId}
+                </span>
+                <span className="text-stone-300 font-normal">·</span>
+                <span className="inline-flex items-center gap-1 font-bold text-stone-700">
+                  <Users className="w-3 h-3 text-[#C8235D]" />
+                  <span>{avatarsInRoom.length} online</span>
+                </span>
+              </div>
               {activeRoom.backdropTheme === 'estudio_3d_designer' && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#7C3AED] bg-[#F5F3FF] border border-[#DDD6FE] px-2 py-0.5 rounded-lg shadow-2xs">
                   <Sparkles className="w-3 h-3 text-[#8B5CF6]" />

@@ -129,7 +129,7 @@ export default function App() {
   const { firebaseUser, signOutFirebase } = useFirebase();
   const isInfiniteAdmin = isInfiniteAdminAccount(currentUser);
 
-  const [activeTab, setActiveTab] = useState<GameTab>('medoll');
+  const [activeTab, setActiveTab] = useState<GameTab>('salas');
   const [staffSubTab, setStaffSubTab] = useState<StaffPanelSubTab | undefined>(undefined);
   const [isMuted, setIsMuted] = useState(false);
   const [genderNotice, setGenderNotice] = useState<string | null>(null);
@@ -202,7 +202,7 @@ export default function App() {
         : loadedProgress,
     );
     setWorldState(loadWorldState());
-    setActiveTab('medoll');
+    setActiveTab('salas');
 
     if (loginXpTimerRef.current) {
       window.clearTimeout(loginXpTimerRef.current);

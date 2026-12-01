@@ -755,11 +755,14 @@ export const ILHA_TROPICAL_PROPS: RoomInteractiveProp[] = [
  * Salas Principais Oficiais do Starlight Atelier:
  * Lounge Party e Ilhas Tropicais (BR / ES / EN) identificadas com emblema Oficial.
  */
+/** Sala Global Única compartilhada por padrão para todos os PCs conectados */
+export const DEFAULT_GLOBAL_ROOM_ID = 'sala-principal';
+
 export const GLOBAL_ROOMS: RoomDef[] = [
   {
-    id: 'lounge_party',
-    name: 'Lounge Party (BR)',
-    subtitle: 'Salão principal oficial 3D com pista iluminada, lounges VIP e Cabine de DJ ao vivo · Criada pelo Nocturne Vale Club',
+    id: 'sala-principal',
+    name: 'Sala Principal (Global)',
+    subtitle: 'Salão principal oficial 3D com pista iluminada, lounges VIP e Cabine de DJ ao vivo · Conectando todos os jogadores e PCs em tempo real',
     backdropTheme: 'lounge_party',
     walkMinY: 54,
     walkMaxY: 88,

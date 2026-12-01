@@ -124,6 +124,7 @@ export function setSavedExitedRoomsMode(
 }
 
 const OFFICIAL_LOUNGE_ROOM_IDS = [
+  'sala-principal',
   'lounge_party',
   'lounge_party_es',
   'lounge_party_en',
@@ -136,6 +137,16 @@ function createInitialRoomsSnapshot(): SharedRoomsSnapshot {
   const presences: Record<string, RoomAvatarPresence> = {};
 
   const messagesByRoom: Record<RoomId, RoomChatMessage[]> = {
+    'sala-principal': [
+      {
+        id: 'msg_init_sala_principal',
+        roomId: 'sala-principal',
+        senderUsername: 'Nocturne Vale Club',
+        senderRole: 'system',
+        text: 'Bem-vindo à Sala Principal Global! Conectado em tempo real com todos os jogadores.',
+        createdAt: Date.now() - 60_000,
+      },
+    ],
     lounge_party: [
       {
         id: 'msg_init_lounge_party',
@@ -204,6 +215,7 @@ function createInitialRoomsSnapshot(): SharedRoomsSnapshot {
     customRooms: [],
     kicks: [],
     djTracksByRoom: {
+      'sala-principal': buildMainLobbySeedTrack(),
       lounge_party: buildMainLobbySeedTrack(),
     },
     defaultLobbyTrackSeeded: true,

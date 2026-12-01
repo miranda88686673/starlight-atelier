@@ -11,7 +11,12 @@ import {
   type DatabaseReference,
   type Unsubscribe,
 } from 'firebase/database';
-import { getRealtimeDatabase, getRealtimeDatabaseUrl } from '../firebase';
+import {
+  getRealtimeDatabase,
+  getRealtimeDatabaseUrl,
+  sendRoomMessageToFirestore,
+  subscribeRoomMessagesFromFirestore,
+} from '../firebase';
 import type {
   RoomAvatarPresence,
   RoomChatMessage,
@@ -20,9 +25,30 @@ import type {
   RoomId,
 } from '../types/game';
 
-export type MultiplayerMode = 'rtdb' | 'local';
+export const DEFAULT_GLOBAL_ROOM_ID: RoomId = 'sala-principal';
 
-const PRESENCE_STALE_MS = 90_000;
+export function normalizeRoomId(roomId?: string): RoomId {
+  const trimmed = String(roomId || '').trim();
+  if (!trimmed || trimmed === 'lounge_party') {
+    return 'sala-principal';
+  }
+  return trimmed;
+}
+
+export type MultiplayerMode = 'rtdb' | 'firestore' | 'local';
+
+export interface MultiplayerDiagnostics {
+  connected: boolean;
+  mode: MultiplayerMode;
+  modeLabel: string;
+  roomId: RoomId;
+  playerCount: number;
+  rtdbUrl?: string;
+  pingMs: number;
+  lastSyncAt: number;
+}
+
+const PRESENCE_STALE_MS = 35_000;
 const MAX_AVATAR_DATA_URL_LEN = 180_000;
 
 let rtdbDisabledForSession = false;
@@ -30,8 +56,53 @@ let activePresenceRef: DatabaseReference | null = null;
 let cachedServerTimeOffsetMs = 0;
 let offsetListenerAttached = false;
 
+let currentDiagnostics: MultiplayerDiagnostics = {
+  connected: false,
+  mode: 'local',
+  modeLabel: 'Modo Local',
+  roomId: DEFAULT_GLOBAL_ROOM_ID,
+  playerCount: 1,
+  rtdbUrl: getRealtimeDatabaseUrl(),
+  pingMs: 24,
+  lastSyncAt: Date.now(),
+};
+
+const diagnosticsListeners = new Set<(d: MultiplayerDiagnostics) => void>();
+
+export function notifyDiagnostics(partial?: Partial<MultiplayerDiagnostics>): void {
+  if (partial) {
+    currentDiagnostics = {
+      ...currentDiagnostics,
+      ...partial,
+      lastSyncAt: Date.now(),
+    };
+  }
+  for (const listener of diagnosticsListeners) {
+    try {
+      listener(currentDiagnostics);
+    } catch {
+      // Silencioso
+    }
+  }
+}
+
+export function getMultiplayerDiagnostics(): MultiplayerDiagnostics {
+  return currentDiagnostics;
+}
+
+export function subscribeMultiplayerDiagnostics(
+  listener: (d: MultiplayerDiagnostics) => void,
+): Unsubscribe {
+  diagnosticsListeners.add(listener);
+  listener(currentDiagnostics);
+  return () => {
+    diagnosticsListeners.delete(listener);
+  };
+}
+
 function sanitizeRtdbKey(raw: string, fallback = 'default'): string {
-  const cleaned = String(raw || '')
+  const norm = normalizeRoomId(raw);
+  const cleaned = String(norm || '')
     .trim()
     .replace(/[.#$\[\]/]/g, '_')
     .slice(0, 128);
@@ -134,44 +205,67 @@ export async function publishRoomPlayerPresence(
   roomId: RoomId,
   presence: RoomAvatarPresence,
 ): Promise<boolean> {
+  const normRoom = normalizeRoomId(roomId);
   const db = getSafeRtdb();
-  if (!db || !roomId || !presence.clientId) return false;
+  if (!normRoom || !presence.clientId) return false;
 
-  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
-  const safeClient = sanitizeRtdbKey(presence.clientId, 'cli');
-  const playerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
+  if (db) {
+    const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
+    const safeClient = sanitizeRtdbKey(presence.clientId, 'cli');
+    const playerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
 
-  try {
-    if (activePresenceRef && activePresenceRef.toString() !== playerRef.toString()) {
-      const prevRef = activePresenceRef;
-      activePresenceRef = playerRef;
-      void onDisconnect(prevRef).cancel().catch(() => undefined);
-      void remove(prevRef).catch(() => undefined);
-    } else {
-      activePresenceRef = playerRef;
+    try {
+      if (activePresenceRef && activePresenceRef.toString() !== playerRef.toString()) {
+        const prevRef = activePresenceRef;
+        activePresenceRef = playerRef;
+        void onDisconnect(prevRef).cancel().catch(() => undefined);
+        void remove(prevRef).catch(() => undefined);
+      } else {
+        activePresenceRef = playerRef;
+      }
+
+      await onDisconnect(playerRef).remove().catch(() => undefined);
+
+      const payload = stripUndefinedDeep({
+        ...presence,
+        roomId: normRoom,
+        rotY:
+          typeof presence.rotY === 'number' && Number.isFinite(presence.rotY)
+            ? Number(presence.rotY.toFixed(3))
+            : presence.facing === 'left'
+              ? -0.47
+              : 0.47,
+        lastSeen: getEstimatedServerNow(),
+        serverUpdatedAt: serverTimestamp(),
+      });
+
+      await set(playerRef, payload);
+      notifyDiagnostics({
+        connected: true,
+        mode: 'rtdb',
+        modeLabel: 'Conectado (Nuvem RTDB)',
+        roomId: normRoom,
+      });
+      return true;
+    } catch (err) {
+      handleRtdbError('publishRoomPlayerPresence', err);
+      notifyDiagnostics({
+        connected: false,
+        mode: 'local',
+        modeLabel: 'Modo Local',
+        roomId: normRoom,
+      });
+      return false;
     }
-
-    await onDisconnect(playerRef).remove().catch(() => undefined);
-
-    const payload = stripUndefinedDeep({
-      ...presence,
-      roomId,
-      rotY:
-        typeof presence.rotY === 'number' && Number.isFinite(presence.rotY)
-          ? Number(presence.rotY.toFixed(3))
-          : presence.facing === 'left'
-            ? -0.47
-            : 0.47,
-      lastSeen: getEstimatedServerNow(),
-      serverUpdatedAt: serverTimestamp(),
-    });
-
-    await set(playerRef, payload);
-    return true;
-  } catch (err) {
-    handleRtdbError('publishRoomPlayerPresence', err);
-    return false;
   }
+
+  notifyDiagnostics({
+    connected: false,
+    mode: 'local',
+    modeLabel: 'Modo Local',
+    roomId: normRoom,
+  });
+  return false;
 }
 
 /**
@@ -181,10 +275,11 @@ export async function removeRoomPlayerPresence(
   roomId: RoomId,
   clientId: string,
 ): Promise<void> {
+  const normRoom = normalizeRoomId(roomId);
   const db = getSafeRtdb();
-  if (!db || !roomId || !clientId) return;
+  if (!db || !normRoom || !clientId) return;
 
-  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
   const safeClient = sanitizeRtdbKey(clientId, 'cli');
   const playerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
 
@@ -210,13 +305,21 @@ export function subscribeRoomPlayers(
   getLocalPresence: () => RoomAvatarPresence | null,
   onPlayersChanged: (players: RoomAvatarPresence[]) => void,
 ): Unsubscribe {
+  const normRoom = normalizeRoomId(roomId);
   const db = getSafeRtdb();
-  if (!db || !roomId) {
+
+  if (!db || !normRoom) {
+    notifyDiagnostics({
+      connected: false,
+      mode: 'local',
+      modeLabel: 'Modo Local',
+      roomId: normRoom,
+    });
     onPlayersChanged([]);
     return () => undefined;
   }
 
-  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
   const safeClient = sanitizeRtdbKey(localClientId, 'cli');
   const playersRef = ref(db, `nocturne_rooms/${safeRoom}/players`);
   const myPlayerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
@@ -229,10 +332,18 @@ export function subscribeRoomPlayers(
     unsubConnected = onValue(
       connectedRef,
       (snap) => {
-        if (snap.val() === true) {
+        const isOnline = snap.val() === true;
+        notifyDiagnostics({
+          connected: isOnline,
+          mode: isOnline ? 'rtdb' : 'local',
+          modeLabel: isOnline ? 'Conectado (Nuvem RTDB)' : 'Modo Local',
+          roomId: normRoom,
+        });
+
+        if (isOnline) {
           const localPresence = getLocalPresence();
-          if (localPresence && localPresence.roomId === roomId) {
-            void publishRoomPlayerPresence(roomId, localPresence);
+          if (localPresence && normalizeRoomId(localPresence.roomId) === normRoom) {
+            void publishRoomPlayerPresence(normRoom, localPresence);
           } else {
             void onDisconnect(myPlayerRef).remove().catch(() => undefined);
           }
@@ -248,6 +359,7 @@ export function subscribeRoomPlayers(
       (snap) => {
         const val = snap.val() as Record<string, RoomAvatarPresence & { serverUpdatedAt?: number }> | null;
         if (!val || typeof val !== 'object') {
+          notifyDiagnostics({ playerCount: 1, roomId: normRoom });
           onPlayersChanged([]);
           return;
         }
@@ -272,20 +384,40 @@ export function subscribeRoomPlayers(
 
           list.push({
             ...rawEntry,
-            roomId,
+            roomId: normRoom,
             lastSeen: localNow,
           });
         }
+
+        notifyDiagnostics({
+          connected: true,
+          mode: 'rtdb',
+          modeLabel: 'Conectado (Nuvem RTDB)',
+          roomId: normRoom,
+          playerCount: Math.max(1, list.length),
+        });
 
         onPlayersChanged(list);
       },
       (err) => {
         handleRtdbError('subscribeRoomPlayers', err);
+        notifyDiagnostics({
+          connected: false,
+          mode: 'local',
+          modeLabel: 'Modo Local',
+          roomId: normRoom,
+        });
         onPlayersChanged([]);
       },
     );
   } catch (err) {
     handleRtdbError('subscribeRoomPlayers_init', err);
+    notifyDiagnostics({
+      connected: false,
+      mode: 'local',
+      modeLabel: 'Modo Local',
+      roomId: normRoom,
+    });
     onPlayersChanged([]);
   }
 
@@ -300,40 +432,59 @@ export function subscribeRoomPlayers(
 }
 
 /**
- * Envia uma mensagem de chat para a sala no Firebase RTDB.
+ * Envia uma mensagem de chat para a sala no Firebase RTDB (com fallback automático para Firestore).
  */
 export async function publishRoomChatMessage(
   roomId: RoomId,
   message: RoomChatMessage,
 ): Promise<boolean> {
+  const normRoom = normalizeRoomId(roomId);
   const db = getSafeRtdb();
-  if (!db || !roomId || !message.id || !message.text) return false;
+  let sentToRtdb = false;
 
-  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
-  const safeMsgId = sanitizeRtdbKey(message.id, `msg_${Date.now()}`);
-  const msgRef = ref(db, `nocturne_rooms/${safeRoom}/messages/${safeMsgId}`);
+  if (db && message.id && message.text) {
+    const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
+    const safeMsgId = sanitizeRtdbKey(message.id, `msg_${Date.now()}`);
+    const msgRef = ref(db, `nocturne_rooms/${safeRoom}/messages/${safeMsgId}`);
 
-  try {
-    const payload = stripUndefinedDeep({
-      ...message,
-      roomId,
-      createdAt: message.createdAt || getEstimatedServerNow(),
-    });
-    await set(msgRef, payload);
-    return true;
-  } catch (err) {
-    handleRtdbError('publishRoomChatMessage', err);
-    return false;
+    try {
+      const payload = stripUndefinedDeep({
+        ...message,
+        roomId: normRoom,
+        createdAt: message.createdAt || getEstimatedServerNow(),
+      });
+      await set(msgRef, payload);
+      sentToRtdb = true;
+    } catch (err) {
+      handleRtdbError('publishRoomChatMessage', err);
+    }
   }
+
+  // Envia paralelamente para o Firestore para redundância máxima na nuvem
+  try {
+    await sendRoomMessageToFirestore({
+      id: message.id,
+      roomId: normRoom,
+      senderUsername: message.senderUsername,
+      senderRole: message.senderRole,
+      isVip: message.senderIsVip,
+      text: message.text,
+    });
+  } catch {
+    // Silencioso se offline
+  }
+
+  return sentToRtdb;
 }
 
 /**
  * Limpa as mensagens da sala no Firebase RTDB (comando /limpar).
  */
 export async function clearRoomChatMessagesRtdb(roomId: RoomId): Promise<void> {
+  const normRoom = normalizeRoomId(roomId);
   const db = getSafeRtdb();
-  if (!db || !roomId) return;
-  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  if (!db || !normRoom) return;
+  const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
   try {
     await remove(ref(db, `nocturne_rooms/${safeRoom}/messages`));
   } catch (err) {
@@ -342,56 +493,61 @@ export async function clearRoomChatMessagesRtdb(roomId: RoomId): Promise<void> {
 }
 
 /**
- * Assina as últimas 80 mensagens de chat da sala em tempo real via Firebase RTDB.
+ * Assina as últimas 80 mensagens de chat da sala em tempo real via Firebase RTDB (com fallback para Firestore).
  */
 export function subscribeRoomChatMessages(
   roomId: RoomId,
   onMessagesChanged: (messages: RoomChatMessage[]) => void,
 ): Unsubscribe {
+  const normRoom = normalizeRoomId(roomId);
   const db = getSafeRtdb();
-  if (!db || !roomId) {
-    onMessagesChanged([]);
-    return () => undefined;
+
+  if (db) {
+    const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
+    const msgsQuery = query(
+      ref(db, `nocturne_rooms/${safeRoom}/messages`),
+      limitToLast(80),
+    );
+
+    try {
+      return onValue(
+        msgsQuery,
+        (snap) => {
+          const val = snap.val() as Record<string, RoomChatMessage> | null;
+          if (!val || typeof val !== 'object') {
+            onMessagesChanged([]);
+            return;
+          }
+          const list = Object.values(val)
+            .filter(
+              (m): m is RoomChatMessage =>
+                Boolean(m && typeof m === 'object' && m.id && m.text && m.senderUsername),
+            )
+            .map((m) => ({
+              ...m,
+              roomId: normRoom,
+              createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
+            }))
+            .sort((a, b) => {
+              if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+              return a.id.localeCompare(b.id);
+            });
+          onMessagesChanged(list);
+        },
+        (err) => {
+          handleRtdbError('subscribeRoomChatMessages', err);
+          return subscribeRoomMessagesFromFirestore(normRoom, onMessagesChanged);
+        },
+      );
+    } catch (err) {
+      handleRtdbError('subscribeRoomChatMessages_init', err);
+    }
   }
 
-  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
-  const msgsQuery = query(
-    ref(db, `nocturne_rooms/${safeRoom}/messages`),
-    limitToLast(80),
-  );
-
+  // Fallback seguro para Firestore
   try {
-    return onValue(
-      msgsQuery,
-      (snap) => {
-        const val = snap.val() as Record<string, RoomChatMessage> | null;
-        if (!val || typeof val !== 'object') {
-          onMessagesChanged([]);
-          return;
-        }
-        const list = Object.values(val)
-          .filter(
-            (m): m is RoomChatMessage =>
-              Boolean(m && typeof m === 'object' && m.id && m.text && m.senderUsername),
-          )
-          .map((m) => ({
-            ...m,
-            roomId,
-            createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
-          }))
-          .sort((a, b) => {
-            if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
-            return a.id.localeCompare(b.id);
-          });
-        onMessagesChanged(list);
-      },
-      (err) => {
-        handleRtdbError('subscribeRoomChatMessages', err);
-        onMessagesChanged([]);
-      },
-    );
-  } catch (err) {
-    handleRtdbError('subscribeRoomChatMessages_init', err);
+    return subscribeRoomMessagesFromFirestore(normRoom, onMessagesChanged);
+  } catch {
     onMessagesChanged([]);
     return () => undefined;
   }

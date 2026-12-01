@@ -58,6 +58,9 @@ const resolvedDatabaseUrl = (() => {
   const fromConfig = (firebaseConfig as { databaseURL?: string }).databaseURL;
   if (isValidHttpUrl(fromEnv)) return fromEnv;
   if (isValidHttpUrl(fromConfig)) return fromConfig;
+  if (firebaseConfig.projectId && !firebaseConfig.projectId.includes('placeholder')) {
+    return `https://${firebaseConfig.projectId}-default-rtdb.firebaseio.com`;
+  }
   return undefined;
 })();
 
