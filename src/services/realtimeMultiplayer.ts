@@ -500,3 +500,142 @@ export function subscribeCustomRoomsRtdb(
     return () => undefined;
   }
 }
+
+/**
+ * Publica e sincroniza o perfil e avatar do usuário na nuvem (`nocturne_users/{userId}`).
+ */
+export async function publishCloudUserProfile(
+  userId: string,
+  profile: Record<string, unknown>,
+): Promise<boolean> {
+  const db = getSafeRtdb();
+  if (!db || !userId) return false;
+  const safeId = sanitizeRtdbKey(userId, 'usr');
+  const userRef = ref(db, `nocturne_users/${safeId}`);
+  try {
+    const payload = stripUndefinedDeep({
+      ...profile,
+      id: safeId,
+      updatedAt: getEstimatedServerNow(),
+      serverUpdatedAt: serverTimestamp(),
+    });
+    await set(userRef, payload);
+    void onDisconnect(userRef).update({
+      status: 'offline',
+      updatedAt: getEstimatedServerNow(),
+    }).catch(() => undefined);
+    return true;
+  } catch (err) {
+    handleRtdbError('publishCloudUserProfile', err);
+    return false;
+  }
+}
+
+/**
+ * Assina em tempo real o perfil de um usuário na nuvem (`nocturne_users/{userId}`).
+ */
+export function subscribeCloudUserProfile(
+  userId: string,
+  onProfile: (profile: Record<string, unknown> | null) => void,
+): Unsubscribe {
+  const db = getSafeRtdb();
+  if (!db || !userId) {
+    onProfile(null);
+    return () => undefined;
+  }
+  const safeId = sanitizeRtdbKey(userId, 'usr');
+  const userRef = ref(db, `nocturne_users/${safeId}`);
+  try {
+    return onValue(
+      userRef,
+      (snap) => {
+        const val = snap.val() as Record<string, unknown> | null;
+        onProfile(val ?? null);
+      },
+      (err) => {
+        handleRtdbError('subscribeCloudUserProfile', err);
+        onProfile(null);
+      },
+    );
+  } catch {
+    onProfile(null);
+    return () => undefined;
+  }
+}
+
+/**
+ * Gerencia amizades na nuvem (`nocturne_friends/{userId}/{friendId}`).
+ */
+export async function publishCloudFriendRelation(
+  userId: string,
+  friendId: string,
+  friendData: Record<string, unknown>,
+): Promise<boolean> {
+  const db = getSafeRtdb();
+  if (!db || !userId || !friendId) return false;
+  const safeUser = sanitizeRtdbKey(userId, 'usr');
+  const safeFriend = sanitizeRtdbKey(friendId, 'friend');
+  const friendRef = ref(db, `nocturne_friends/${safeUser}/${safeFriend}`);
+  try {
+    await set(friendRef, stripUndefinedDeep({
+      ...friendData,
+      friendId: safeFriend,
+      updatedAt: getEstimatedServerNow(),
+    }));
+    return true;
+  } catch (err) {
+    handleRtdbError('publishCloudFriendRelation', err);
+    return false;
+  }
+}
+
+export async function removeCloudFriendRelation(
+  userId: string,
+  friendId: string,
+): Promise<boolean> {
+  const db = getSafeRtdb();
+  if (!db || !userId || !friendId) return false;
+  const safeUser = sanitizeRtdbKey(userId, 'usr');
+  const safeFriend = sanitizeRtdbKey(friendId, 'friend');
+  const friendRef = ref(db, `nocturne_friends/${safeUser}/${safeFriend}`);
+  try {
+    await remove(friendRef);
+    return true;
+  } catch (err) {
+    handleRtdbError('removeCloudFriendRelation', err);
+    return false;
+  }
+}
+
+/**
+ * Assina a lista de amigos e status em tempo real (`nocturne_friends/{userId}`).
+ */
+export function subscribeCloudFriends(
+  userId: string,
+  onFriendsChanged: (friendsMap: Record<string, Record<string, unknown>>) => void,
+): Unsubscribe {
+  const db = getSafeRtdb();
+  if (!db || !userId) {
+    onFriendsChanged({});
+    return () => undefined;
+  }
+  const safeUser = sanitizeRtdbKey(userId, 'usr');
+  const friendsRef = ref(db, `nocturne_friends/${safeUser}`);
+  try {
+    return onValue(
+      friendsRef,
+      (snap) => {
+        const val = snap.val() as Record<string, Record<string, unknown>> | null;
+        onFriendsChanged(val ?? {});
+      },
+      (err) => {
+        handleRtdbError('subscribeCloudFriends', err);
+        onFriendsChanged({});
+      },
+    );
+  } catch {
+    onFriendsChanged({});
+    return () => undefined;
+  }
+}
+

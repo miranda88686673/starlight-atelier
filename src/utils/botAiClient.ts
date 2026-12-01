@@ -178,16 +178,70 @@ export async function executeGeminiBotTask(params: {
   }
 }
 
+function getSmartFallbackTicketReply(ticket: SupportTicket, region: ServerRegion): string {
+  const category = ticket.category || 'geral';
+  const lastText = (ticket.messages[ticket.messages.length - 1]?.text || '').toLowerCase();
+
+  if (region === 'ES') {
+    if (category === 'login' || lastText.includes('login') || lastText.includes('contraseña')) {
+      return `¡Hola! Para acceder a Nocturne Vale Club, ingresa tu nombre de usuario en la pantalla de inicio o usa tu cuenta de Google. Si olvidaste tu clave, utiliza la opción de recuperación.`;
+    }
+    if (category === 'economia' || lastText.includes('monedas') || lastText.includes('vip') || lastText.includes('pix')) {
+      return `¡Hola! Los paquetes de Starcoins AM y VIP se pueden adquirir en la Tienda Premium con aprobación rápida da Staff.`;
+    }
+    return `¡Hola! Hemos recibido tu consulta y nuestro equipo de Community Manager está a tu completa disposición para ayudarte.`;
+  }
+
+  if (region === 'EN') {
+    if (category === 'login' || lastText.includes('login') || lastText.includes('password')) {
+      return `Hello! To access Nocturne Vale Club, enter your username on the login screen or sign in with Google. If you forgot your password, use the recovery option.`;
+    }
+    if (category === 'economia' || lastText.includes('coins') || lastText.includes('vip') || lastText.includes('pay')) {
+      return `Hello! Starcoins AM and VIP packages can be acquired in the Premium Store with fast Staff review.`;
+    }
+    return `Hello! We have received your request and our Community Manager team is here to assist you with any questions.`;
+  }
+
+  if (category === 'login' || lastText.includes('login') || lastText.includes('senha') || lastText.includes('entrar')) {
+    return `Olá! Para acessar o Nocturne Vale Club, digite seu nome de usuário na tela inicial ou entre com sua conta do Google. Se perdeu a senha, utilize a opção de recuperação de conta.`;
+  }
+  if (category === 'economia' || lastText.includes('moedas') || lastText.includes('vip') || lastText.includes('pix') || lastText.includes('starcoins')) {
+    return `Olá! Os pacotes de Starcoins AM e o status VIP podem ser adquiridos na Loja Premium via PIX com liberação ágil pela nossa equipe.`;
+  }
+  if (category === 'bug' || lastText.includes('bug') || lastText.includes('erro')) {
+    return `Olá! Agradecemos por relatar o erro técnico. Nossa equipe já registrou a ocorrência para otimizar a estabilidade do clube.`;
+  }
+  return `Olá! Recebemos sua mensagem e nossa equipe de atendimento está à disposição para ajudar com qualquer dúvida ou suporte no Nocturne Vale Club.`;
+}
+
 export async function replyTicketWithHiredBot(params: {
   ticket: SupportTicket;
-  bot: UserAccount;
+  bot?: UserAccount | null;
   actor?: UserAccount | null;
   customInstruction?: string;
 }): Promise<
   | { ok: true; replyText: string; ticket?: SupportTicket; tickets?: SupportTicket[] }
   | { ok: false; error: string }
 > {
-  const { ticket, bot, actor, customInstruction } = params;
+  const { ticket, actor, customInstruction } = params;
+  const region = detectTicketLanguageRegion(ticket);
+  const bot = params.bot ?? {
+    id: `acc_hired_bot_default_${region.toLowerCase()}`,
+    username: `community_manager_${region.toLowerCase()}`,
+    displayName:
+      region === 'ES'
+        ? 'Community Manager ES'
+        : region === 'EN'
+          ? 'Community Manager EN'
+          : 'Community Manager BR',
+    staffRoleTier: `cm_${region.toLowerCase()}` as any,
+    staffRoleTitle: 'Community Manager Oficial',
+    serverRegion: region,
+    isBot: true,
+    botActive: true,
+  } as UserAccount;
+
+  let rawReplyText = '';
   const aiRes = await executeGeminiBotTask({
     bot,
     taskType: 'ticket_reply',
@@ -198,11 +252,13 @@ export async function replyTicketWithHiredBot(params: {
     },
   });
 
-  if (!aiRes.ok) {
-    return aiRes;
+  if (aiRes.ok && aiRes.result.replyText) {
+    rawReplyText = aiRes.result.replyText;
+  } else {
+    rawReplyText = getSmartFallbackTicketReply(ticket, region);
   }
 
-  const finalText = formatBotTicketSignOff(bot.displayName, aiRes.result.replyText);
+  const finalText = formatBotTicketSignOff(bot.displayName, rawReplyText);
   const botProgress = loadPlayerProgress(bot.id, bot.avatarGender);
   const botCoreRole = resolveCoreStaffRole(bot);
   const senderRole = botCoreRole === 'admin' ? 'admin' : 'cm';
