@@ -481,56 +481,23 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
     setAuthSubmitting(true);
 
     try {
-      const data = await resilientApiRequest<{
-        ok?: boolean;
-        error?: string;
-        account?: UserAccount;
-        progress?: Parameters<typeof syncAccountAndProgressFromServer>[0]['progress'];
-        loginXpAward?: LoginXpAwardResult;
-        accounts?: UserAccount[];
-        worldState?: Parameters<
-          typeof syncAccountAndProgressFromServer
-        >[0]['worldState'];
-      }>('/api/auth/login', {
-        method: 'POST',
-        body: {
-          identifier: loginUsername,
-          password: loginPassword,
-        },
+      const res = loginAccount({
+        username: loginUsername,
+        password: loginPassword,
       });
-      if (data.ok && data.account) {
-        syncAccountAndProgressFromServer({
-          account: data.account,
-          progress: data.progress,
-          accounts: data.accounts,
-          worldState: data.worldState,
-        });
-        soundEngine.playPurchase();
-        onAuthenticated(data.account, data.loginXpAward);
-        return;
-      }
-      if (data.ok === false && data.error) {
-        setErrorMsg(data.error);
+      if (!res.ok) {
+        setErrorMsg(res.error);
         soundEngine.playModAction();
         return;
       }
-    } catch {
-      // Fallback local apenas se servidor inacessível
+      soundEngine.playPurchase();
+      onAuthenticated(res.account, res.loginXpAward);
+    } catch (err) {
+      setErrorMsg('Erro ao autenticar localmente.');
+      soundEngine.playModAction();
     } finally {
       setAuthSubmitting(false);
     }
-
-    const fallback = loginAccount({
-      username: loginUsername,
-      password: loginPassword,
-    });
-    if (!fallback.ok) {
-      setErrorMsg(fallback.error);
-      soundEngine.playModAction();
-      return;
-    }
-    soundEngine.playPurchase();
-    onAuthenticated(fallback.account, fallback.loginXpAward);
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -540,61 +507,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
     setAuthSubmitting(true);
 
     try {
-      const data = await resilientApiRequest<{
-        ok?: boolean;
-        error?: string;
-        account?: UserAccount;
-        progress?: Parameters<typeof syncAccountAndProgressFromServer>[0]['progress'];
-        accounts?: UserAccount[];
-        worldState?: Parameters<
-          typeof syncAccountAndProgressFromServer
-        >[0]['worldState'];
-      }>('/api/auth/register', {
-        method: 'POST',
-        body: {
-          username: regUsername,
-          email: regEmail,
-          password: regPassword,
-          avatarGender: regAvatarGender,
-          serverRegion: regServerRegion,
-        },
+      const res = registerAccount({
+        username: regUsername,
+        email: regEmail,
+        password: regPassword,
+        avatarGender: regAvatarGender,
+        serverRegion: regServerRegion,
       });
-      if (data.ok && data.account) {
-        syncAccountAndProgressFromServer({
-          account: data.account,
-          progress: data.progress,
-          accounts: data.accounts,
-          worldState: data.worldState,
-        });
-        soundEngine.playPurchase();
-        onAuthenticated(data.account);
-        return;
-      }
-      if (data.ok === false && data.error) {
-        setErrorMsg(data.error);
+      if (!res.ok) {
+        setErrorMsg(res.error);
         soundEngine.playModAction();
         return;
       }
-    } catch {
-      // Fallback local caso servidor indisponível
+      soundEngine.playPurchase();
+      onAuthenticated(res.account);
+    } catch (err) {
+      setErrorMsg('Erro ao registrar localmente.');
+      soundEngine.playModAction();
     } finally {
       setAuthSubmitting(false);
     }
-
-    const fallback = registerAccount({
-      username: regUsername,
-      email: regEmail,
-      password: regPassword,
-      avatarGender: regAvatarGender,
-      serverRegion: regServerRegion,
-    });
-    if (!fallback.ok) {
-      setErrorMsg(fallback.error);
-      soundEngine.playModAction();
-      return;
-    }
-    soundEngine.playPurchase();
-    onAuthenticated(fallback.account);
   };
 
   const handleGoogleSignIn = async () => {
