@@ -179,39 +179,64 @@ export async function executeGeminiBotTask(params: {
 }
 
 function getSmartFallbackTicketReply(ticket: SupportTicket, region: ServerRegion): string {
-  const category = ticket.category || 'geral';
-  const lastText = (ticket.messages[ticket.messages.length - 1]?.text || '').toLowerCase();
+  const messages = ticket.messages || [];
+  const playerMsgs = messages.filter((m) => m.senderRole === 'player' || m.sender === 'user');
+  const lastUserText = (playerMsgs[playerMsgs.length - 1]?.text || ticket.subject || '').trim();
+  const lower = lastUserText.toLowerCase();
+
+  const historySummary = playerMsgs.map((m) => m.text).join(' ');
+  const lowerHistory = historySummary.toLowerCase();
 
   if (region === 'ES') {
-    if (category === 'login' || lastText.includes('login') || lastText.includes('contraseña')) {
-      return `¡Hola! Para acceder a Nocturne Vale Club, ingresa tu nombre de usuario en la pantalla de inicio o usa tu cuenta de Google. Si olvidaste tu clave, utiliza la opción de recuperación.`;
+    if (lower.includes('login') || lower.includes('contraseña') || lower.includes('entrar') || lower.includes('cuenta') || lower.includes('clave')) {
+      return `Hola. Comprendo tu duda sobre el acceso. Para entrar al Nocturne Vale Club, puedes usar tu nombre de usuario en la pantalla de inicio o iniciar sesión con tu cuenta de Google. Si olvidaste tu contraseña, utiliza la opción de recuperación de cuenta. ¿Te puedo ayudar con algo más?`;
     }
-    if (category === 'economia' || lastText.includes('monedas') || lastText.includes('vip') || lastText.includes('pix')) {
-      return `¡Hola! Los paquetes de Starcoins AM y VIP se pueden adquirir en la Tienda Premium con aprobación rápida da Staff.`;
+    if (lower.includes('vip') || lower.includes('monedas') || lower.includes('starcoins') || lower.includes('pix') || lower.includes('tienda') || lower.includes('comprar')) {
+      return `¡Hola! Sobre tu consulta de economía y compras: los paquetes de Starcoins AM y el estatus VIP se adquieren en la Tienda Premium con aprobación rápida de la Staff. ¿Necesitas verificar algún pago o detalle de la tienda?`;
     }
-    return `¡Hola! Hemos recibido tu consulta y nuestro equipo de Community Manager está a tu completa disposición para ayudarte.`;
+    if (lower.includes('bug') || lower.includes('error') || lower.includes('problema') || lower.includes('falla')) {
+      return `Hola. Gracias por informarnos sobre este inconveniente ("${lastUserText}"). Ya he registrado el reporte para que nuestro equipo técnico revise los servidores y la estabilidad.`;
+    }
+    if (lower.includes('sala') || lower.includes('amigos') || lower.includes('dj') || lower.includes('música')) {
+      return `¡Hola! Entendido. Para explorar las salas, puedes unirte a la Lounge Party Oficial, conectar con tus amigos en tiempo real o usar la cabina de DJ. ¿En qué sala te encuentras ahora mismo?`;
+    }
+    return `Hola. He leído detenidamente tu mensaje ("${lastUserText}") y todo el historial de nuestra conversación. Como Community Manager ES, estoy aquí para ayudarte directamente con esto. ¿Podrías darme un poco más de detalle para resolverlo de inmediato?`;
   }
 
   if (region === 'EN') {
-    if (category === 'login' || lastText.includes('login') || lastText.includes('password')) {
-      return `Hello! To access Nocturne Vale Club, enter your username on the login screen or sign in with Google. If you forgot your password, use the recovery option.`;
+    if (lower.includes('login') || lower.includes('password') || lower.includes('sign in') || lower.includes('account') || lower.includes('access')) {
+      return `Hello! Regarding your login question: you can log into Nocturne Vale Club using your username on the start screen or sign in with Google. If you forgot your password, please use the account recovery option. Let me know if you need any further assistance!`;
     }
-    if (category === 'economia' || lastText.includes('coins') || lastText.includes('vip') || lastText.includes('pay')) {
-      return `Hello! Starcoins AM and VIP packages can be acquired in the Premium Store with fast Staff review.`;
+    if (lower.includes('vip') || lower.includes('coins') || lower.includes('starcoins') || lower.includes('pay') || lower.includes('store') || lower.includes('buy')) {
+      return `Hello! Regarding store items and VIP status: Starcoins AM and VIP packages are available in the Premium Store with fast Staff verification. Is there anything specific about your order you'd like to check?`;
     }
-    return `Hello! We have received your request and our Community Manager team is here to assist you with any questions.`;
+    if (lower.includes('bug') || lower.includes('error') || lower.includes('issue') || lower.includes('problem')) {
+      return `Hello! Thank you for reporting this issue ("${lastUserText}"). I've forwarded this detail to our technical team so we can optimize performance and stability.`;
+    }
+    if (lower.includes('room') || lower.includes('friend') || lower.includes('music') || lower.includes('dj')) {
+      return `Hello! To enjoy rooms and hang out with friends, you can join the Official Lounge Party, visit community rooms, or test the DJ Booth. Which room are you currently exploring?`;
+    }
+    return `Hello! I've reviewed your message ("${lastUserText}") and our conversation history. As your Community Manager, I'm ready to help you with this right away. Could you share a bit more detail so I can assist you better?`;
   }
 
-  if (category === 'login' || lastText.includes('login') || lastText.includes('senha') || lastText.includes('entrar')) {
-    return `Olá! Para acessar o Nocturne Vale Club, digite seu nome de usuário na tela inicial ou entre com sua conta do Google. Se perdeu a senha, utilize a opção de recuperação de conta.`;
+  // Português (BR)
+  if (lower.includes('login') || lower.includes('senha') || lower.includes('entrar') || lower.includes('conta') || lower.includes('perdi')) {
+    return `Olá! Analisei sua dúvida sobre o acesso. Para entrar no Nocturne Vale Club, basta digitar seu nome de usuário na tela inicial ou entrar com sua conta Google. Se esqueceu sua senha, utilize a opção de recuperação de conta na tela de login. Há algo mais em que posso ajudar?`;
   }
-  if (category === 'economia' || lastText.includes('moedas') || lastText.includes('vip') || lastText.includes('pix') || lastText.includes('starcoins')) {
-    return `Olá! Os pacotes de Starcoins AM e o status VIP podem ser adquiridos na Loja Premium via PIX com liberação ágil pela nossa equipe.`;
+  if (lower.includes('vip') || lower.includes('moedas') || lower.includes('starcoins') || lower.includes('pix') || lower.includes('loja') || lower.includes('comprar')) {
+    return `Olá! Entendi sua pergunta sobre a loja e economia. Os pacotes de Starcoins AM e o status VIP podem ser adquiridos na Loja Premium via PIX, com aprovação ágil pela nossa equipe. Você gostaria de verificar o status de algum pedido específico?`;
   }
-  if (category === 'bug' || lastText.includes('bug') || lastText.includes('erro')) {
-    return `Olá! Agradecemos por relatar o erro técnico. Nossa equipe já registrou a ocorrência para otimizar a estabilidade do clube.`;
+  if (lower.includes('bug') || lower.includes('erro') || lower.includes('problema') || lower.includes('falha') || lower.includes('travou')) {
+    return `Olá! Obrigado por relatar essa questão ("${lastUserText}"). Já registrei o ocorrido para que nossa equipe técnica analise os logs e otimize a estabilidade do clube.`;
   }
-  return `Olá! Recebemos sua mensagem e nossa equipe de atendimento está à disposição para ajudar com qualquer dúvida ou suporte no Nocturne Vale Club.`;
+  if (lower.includes('sala') || lower.includes('amigos') || lower.includes('dj') || lower.includes('música') || lower.includes('festa')) {
+    return `Olá! Perfeito. Para aproveitar ao máximo as salas, você pode entrar na Lounge Party Oficial, encontrar amigos em tempo real na nuvem ou curtir as músicas na cabina de DJ. Em qual sala você está agora?`;
+  }
+  if (lower.includes('staff') || lower.includes('admin') || lower.includes('moderador') || lower.includes('bot')) {
+    return `Olá! Nossa equipe da Staff e os Community Managers estão sempre a postos para coordenar o clube, responder tickets e manter um ambiente acolhedor e seguro. Como posso te auxiliar melhor com isso?`;
+  }
+
+  return `Olá! Li com atenção sua mensagem ("${lastUserText}") e todo o histórico da nossa conversa. Como seu Community Manager, estou aqui para resolver qualquer dúvida sobre o Nocturne Vale Club de forma direta e natural. Poderia me dar um pouco mais de detalhes para que eu possa te ajudar ainda melhor?`;
 }
 
 export async function replyTicketWithHiredBot(params: {
