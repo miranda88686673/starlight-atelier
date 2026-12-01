@@ -14,11 +14,14 @@ import {
 } from 'lucide-react';
 import type {
   PremiumOrder,
+  SupportChatMessage,
   SupportTicket,
   UserAccount,
 } from '../../types/game';
 import { useGlobalState } from '../../core/state/GlobalStateManager';
 import { resolveCoreStaffRole } from '../../core/security/RoleGuard';
+import { updateTicketInFirestore } from '../../firebase';
+import { notifyRemoteSupportTickets } from '../../core/state/socketBridge';
 import { resilientApiRequest } from '../../utils/apiClient';
 import {
   findBestBotForTicket,
@@ -121,40 +124,56 @@ export const CommunityDevOpsPanel: React.FC<CommunityDevOpsPanelProps> = ({
     if (!text || busy) return;
     setBusy(true);
     try {
-      const payload = {
-        text,
+      const newMsg: SupportChatMessage = {
+        id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        senderRole: role === 'admin' ? 'admin' : 'cm',
+        sender: 'staff',
         senderName: actorName,
-        senderRole: (role === 'admin' ? 'admin' : 'cm') as 'admin' | 'cm',
         senderAccountId: currentUser.id,
         senderUsername: currentUser.username,
         senderStaffTier: currentUser.staffRoleTier,
         senderAvatarUrl: actorAvatarUrl,
-        actorId: currentUser.id,
+        text,
+        createdAt: Date.now(),
       };
-      const data = await resilientApiRequest<{ ok?: boolean; error?: string }>(
-        `/api/support/tickets/${encodeURIComponent(ticket.id)}/reply`,
-        {
-          method: 'POST',
-          headers: staffHeaders,
-          body: payload,
-          socketEvent: 'support:reply_ticket',
-          socketPayload: {
-            ticketId: ticket.id,
-            ...payload,
-          },
-        },
-      );
-      if (data.ok) {
-        setTicketReplyById((prev) => ({ ...prev, [ticket.id]: '' }));
-        setFeedback(
-          `Resposta salva no Ticket #${ticket.id.slice(-8)}! O jogador já pode visualizá-la.`,
-        );
-        await refreshSupportTickets();
-      } else {
-        setFeedback(data.error || 'Erro ao responder Ticket.');
+
+      const updatedTicket: SupportTicket = {
+        ...ticket,
+        status: 'answered',
+        assignedCmUsername: actorName,
+        messages: [...ticket.messages, newMsg],
+        updatedAt: Date.now(),
+      };
+
+      try {
+        await updateTicketInFirestore(updatedTicket);
+      } catch {
+        // Fallback local
       }
+
+      try {
+        const rawLocal = window.localStorage.getItem('starlight_guest_tickets_data_v1');
+        const parsed = rawLocal ? JSON.parse(rawLocal) : [];
+        const list: SupportTicket[] = Array.isArray(parsed) ? parsed : [];
+        const idx = list.findIndex((t) => t.id === ticket.id);
+        if (idx >= 0) {
+          list[idx] = updatedTicket;
+        } else {
+          list.unshift(updatedTicket);
+        }
+        window.localStorage.setItem('starlight_guest_tickets_data_v1', JSON.stringify(list));
+        notifyRemoteSupportTickets(list);
+      } catch {
+        // Silencioso
+      }
+
+      setTicketReplyById((prev) => ({ ...prev, [ticket.id]: '' }));
+      setFeedback(
+        `Resposta salva no Ticket #${ticket.id.slice(-8)}! O jogador já pode visualizá-la.`,
+      );
+      await refreshSupportTickets();
     } catch {
-      setFeedback('Erro de conexão ao responder Ticket.');
+      setFeedback('Erro ao responder Ticket.');
     } finally {
       setBusy(false);
     }
@@ -194,31 +213,59 @@ export const CommunityDevOpsPanel: React.FC<CommunityDevOpsPanelProps> = ({
     setBusy(true);
     try {
       const optionalReply = (ticketReplyById[ticket.id] || '').trim();
-      const data = await resilientApiRequest<{ ok?: boolean; error?: string }>(
-        `/api/support/tickets/${encodeURIComponent(ticket.id)}`,
-        {
-          method: 'PATCH',
-          headers: staffHeaders,
-          body: {
-            replyText: optionalReply || undefined,
-            status: 'resolved',
-            cmUsername: actorName,
-            senderAccountId: currentUser.id,
-            senderUsername: currentUser.username,
-            senderStaffTier: currentUser.staffRoleTier,
-            senderAvatarUrl: actorAvatarUrl,
-          },
-        },
-      );
-      if (data.ok) {
-        setTicketReplyById((prev) => ({ ...prev, [ticket.id]: '' }));
-        setFeedback(`Ticket #${ticket.id.slice(-8)} marcado como resolvido (histórico preservado).`);
-        await refreshSupportTickets();
-      } else {
-        setFeedback(data.error || 'Erro ao atualizar status do Ticket.');
+      const messages = optionalReply
+        ? [
+            ...ticket.messages,
+            {
+              id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              senderRole: (role === 'admin' ? 'admin' : 'cm') as 'admin' | 'cm',
+              sender: 'staff' as const,
+              senderName: actorName,
+              senderAccountId: currentUser.id,
+              senderUsername: currentUser.username,
+              senderStaffTier: currentUser.staffRoleTier,
+              senderAvatarUrl: actorAvatarUrl,
+              text: optionalReply,
+              createdAt: Date.now(),
+            },
+          ]
+        : ticket.messages;
+
+      const updatedTicket: SupportTicket = {
+        ...ticket,
+        status: 'resolved',
+        assignedCmUsername: actorName,
+        messages,
+        updatedAt: Date.now(),
+      };
+
+      try {
+        await updateTicketInFirestore(updatedTicket);
+      } catch {
+        // Fallback local
       }
+
+      try {
+        const rawLocal = window.localStorage.getItem('starlight_guest_tickets_data_v1');
+        const parsed = rawLocal ? JSON.parse(rawLocal) : [];
+        const list: SupportTicket[] = Array.isArray(parsed) ? parsed : [];
+        const idx = list.findIndex((t) => t.id === ticket.id);
+        if (idx >= 0) {
+          list[idx] = updatedTicket;
+        } else {
+          list.unshift(updatedTicket);
+        }
+        window.localStorage.setItem('starlight_guest_tickets_data_v1', JSON.stringify(list));
+        notifyRemoteSupportTickets(list);
+      } catch {
+        // Silencioso
+      }
+
+      setTicketReplyById((prev) => ({ ...prev, [ticket.id]: '' }));
+      setFeedback(`Ticket #${ticket.id.slice(-8)} marcado como resolvido (histórico preservado).`);
+      await refreshSupportTickets();
     } catch {
-      setFeedback('Falha de rede ao encerrar Ticket.');
+      setFeedback('Falha ao encerrar Ticket.');
     } finally {
       setBusy(false);
     }

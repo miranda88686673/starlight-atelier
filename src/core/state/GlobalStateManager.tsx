@@ -71,6 +71,11 @@ import type {
   UserAccount,
 } from '../../types/game';
 import {
+  listTicketsFromFirestore,
+  subscribeTicketsFromFirestore,
+  isCurrentUserFirestoreAdmin,
+} from '../../firebase';
+import {
   ACCOUNTS_KEY,
   DMS_KEY,
   PLAYER_PREFIX,
@@ -331,11 +336,42 @@ export const GlobalStateProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, []);
 
-  // Subscreve atualizações locais de logs de auditoria
+  // Subscreve tickets de suporte no Firestore em tempo real + fallback localStorage
   useEffect(() => {
-    return subscribeAuditLogs((logs) => {
-      setStaffAuditLogs(logs);
-    });
+    let unsubscribe = () => {};
+    isCurrentUserFirestoreAdmin()
+      .then((isAdmin) => {
+        unsubscribe = subscribeTicketsFromFirestore(
+          isAdmin,
+          (tickets) => {
+            setSupportTickets(tickets);
+            notifyRemoteSupportTickets(tickets);
+          },
+          () => {
+            try {
+              const raw = window.localStorage.getItem('starlight_guest_tickets_data_v1');
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) setSupportTickets(parsed);
+              }
+            } catch {
+              // Silencioso
+            }
+          },
+        );
+      })
+      .catch(() => {
+        try {
+          const raw = window.localStorage.getItem('starlight_guest_tickets_data_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) setSupportTickets(parsed);
+          }
+        } catch {
+          // Silencioso
+        }
+      });
+    return () => unsubscribe();
   }, []);
 
   // Conexão persistente Socket.io + hidratação inicial do banco centralizado (apenas se houver backend Express ativo)
@@ -875,13 +911,27 @@ export const GlobalStateProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const refreshSupportTickets = useCallback(async () => {
     try {
-      const data = await resilientApiRequest<{ ok?: boolean; tickets?: SupportTicket[] }>(
-        '/api/support/tickets',
-        { socketEvent: 'support:list_tickets' },
-      );
-      if (data.ok && Array.isArray(data.tickets)) {
-        setSupportTickets(data.tickets);
+      const isAdminUser = await isCurrentUserFirestoreAdmin().catch(() => false);
+      const firestoreTickets = await listTicketsFromFirestore(isAdminUser).catch(() => []);
+
+      let guestTickets: SupportTicket[] = [];
+      try {
+        const raw = window.localStorage.getItem('starlight_guest_tickets_data_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) guestTickets = parsed;
+        }
+      } catch {
+        // Silencioso
       }
+
+      const byId = new Map<string, SupportTicket>();
+      for (const t of guestTickets) byId.set(t.id, t);
+      for (const t of firestoreTickets) byId.set(t.id, t);
+
+      const merged = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+      setSupportTickets(merged);
+      notifyRemoteSupportTickets(merged);
     } catch {
       // Silencioso
     }

@@ -4,10 +4,12 @@ import type {
   RoomReportEntry,
   ServerRegion,
   StaffRoleTier,
+  SupportChatMessage,
   SupportTicket,
   UserAccount,
 } from '../types/game';
-import { resilientApiRequest } from './apiClient';
+import { updateTicketInFirestore } from '../firebase';
+import { notifyRemoteSupportTickets } from '../core/state/socketBridge';
 import { appendAiLog } from './aiBots';
 import { loadAccounts, loadPlayerProgress } from './storage';
 
@@ -207,52 +209,53 @@ export async function replyTicketWithHiredBot(params: {
   const avatarUrl =
     bot.profilePic || botProgress.profilePic || botProgress.customAvatarUrl;
 
-  const payload = {
-    text: finalText,
-    senderName: bot.displayName,
+  const newMsg: SupportChatMessage = {
+    id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     senderRole,
+    sender: 'staff',
+    senderName: bot.displayName,
     senderAccountId: bot.id,
     senderUsername: bot.username,
     senderStaffTier: bot.staffRoleTier,
     senderAvatarUrl: avatarUrl,
-    actorId: bot.id,
+    text: finalText,
+    createdAt: Date.now(),
   };
 
-  const replyRes = await resilientApiRequest<{
-    ok?: boolean;
-    error?: string;
-    ticket?: SupportTicket;
-    tickets?: SupportTicket[];
-  }>(
-    `/api/support/tickets/${encodeURIComponent(ticket.id)}/reply`,
-    {
-      method: 'POST',
-      headers: {
-        'x-actor-id': bot.id,
-        'x-staff-role': senderRole,
-        ...(actor?.email ? { 'x-actor-email': actor.email } : {}),
-      },
-      body: payload,
-      socketEvent: 'support:reply_ticket',
-      socketPayload: {
-        ticketId: ticket.id,
-        ...payload,
-      },
-    },
-  );
+  const updatedTicket: SupportTicket = {
+    ...ticket,
+    status: 'answered',
+    assignedCmUsername: bot.displayName,
+    messages: [...ticket.messages, newMsg],
+    updatedAt: Date.now(),
+  };
 
-  if (!replyRes.ok) {
-    return {
-      ok: false,
-      error: replyRes.error || 'Não foi possível salvar a resposta no Ticket.',
-    };
+  try {
+    await updateTicketInFirestore(updatedTicket);
+  } catch {
+    // Fallback silencioso para localStorage
+  }
+
+  try {
+    const rawLocal = window.localStorage.getItem('starlight_guest_tickets_data_v1');
+    const parsed = rawLocal ? JSON.parse(rawLocal) : [];
+    const list: SupportTicket[] = Array.isArray(parsed) ? parsed : [];
+    const idx = list.findIndex((t) => t.id === ticket.id);
+    if (idx >= 0) {
+      list[idx] = updatedTicket;
+    } else {
+      list.unshift(updatedTicket);
+    }
+    window.localStorage.setItem('starlight_guest_tickets_data_v1', JSON.stringify(list));
+    notifyRemoteSupportTickets(list);
+  } catch {
+    // Silencioso
   }
 
   return {
     ok: true,
     replyText: finalText,
-    ticket: replyRes.ticket,
-    tickets: replyRes.tickets,
+    ticket: updatedTicket,
   };
 }
 

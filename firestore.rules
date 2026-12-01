@@ -305,6 +305,50 @@ service cloud.firestore {
         && (data.queue.size() == 0 || data.queue[0] is map);
     }
 
+    function isValidTicketDoc(data, ticketId) {
+      return data.keys().hasAll([
+          'id',
+          'authorUid',
+          'requesterAccountId',
+          'requesterUsername',
+          'category',
+          'serverRegion',
+          'subject',
+          'status',
+          'messages',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'authorUid',
+          'requesterAccountId',
+          'requesterUsername',
+          'category',
+          'serverRegion',
+          'subject',
+          'status',
+          'messages',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == ticketId
+        && isValidId(data.authorUid)
+        && isValidId(data.requesterAccountId)
+        && data.requesterUsername is string && data.requesterUsername.size() >= 2 && data.requesterUsername.size() <= 48
+        && data.category in ['login', 'economia', 'ban_review', 'bug', 'geral']
+        && data.serverRegion in ['BR', 'ES', 'EN']
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120
+        && data.status in ['open', 'answered', 'resolved']
+        && data.messages is list
+        && data.messages.size() >= 1
+        && data.messages.size() <= 100
+        && data.messages[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ── /users/{userId} (PII Isolated) ──
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -594,6 +638,47 @@ service cloud.firestore {
         allow delete: if isValidId(roomId) && isValidId(djDocId) && isVerifiedUser()
           && exists(/databases/$(database)/documents/rooms/$(roomId));
       }
+    }
+
+    // ── /tickets/{ticketId} (Cloud Support Tickets) ──
+    match /tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isSignedIn() && (existing().authorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().authorUid == request.auth.uid || isAdmin())
+        && (isAdmin() || request.query.limit <= 50);
+
+      allow create: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidTicketDoc(incoming(), ticketId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidTicketDoc(incoming(), ticketId)
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().requesterAccountId == existing().requesterAccountId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().authorUid == request.auth.uid
+            && existing().status != 'resolved'
+            && incoming().status == 'open'
+            && incoming().messages.size() >= existing().messages.size()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'messages',
+              'status',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(ticketId) && isAdmin();
     }
   }
 }

@@ -9,6 +9,7 @@
 6. **Temporal Integrity & Immutability**: `createdAt` must equal `request.time` on create and remain immutable on update; `updatedAt` must equal `request.time` on create and update; `uid`, `authorUid`, and `id` are immutable after create.
 7. **Secure List Queries**: Every `allow list` rule enforces ownership or admin privilege directly on `resource.data` (never blanket `allow list: if isSignedIn();`).
 8. **Room DJ Sync Integrity (`/rooms/{roomId}/dj/{djDocId}`)**: DJ booth state requires a verified user, a valid parent `/rooms/{roomId}` document (`exists()`), server-validated timestamps (`startedAt` and `updatedAt` via `request.time`), `updatedByUid == request.auth.uid`, and a strictly bounded `queue` array (`size() <= 50`).
+9. **Cloud Tickets Collection Integrity (`/tickets/{ticketId}`)**: Requires `isVerifiedUser()`, `authorUid == request.auth.uid` on create, no PII (`email`), bounded `messages` list (`1 <= size() <= 100`), server-validated timestamps (`request.time`), `authorUid`-scoped `list` queries (`limit <= 50` for non-admin), and terminal state locking once `status == 'resolved'` (admin override only).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must All Return PERMISSION_DENIED)
 

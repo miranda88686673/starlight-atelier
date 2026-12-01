@@ -43,6 +43,10 @@ assert.ok(
   'Room DJ subcollection writes must be validated by isValidRoomDjState',
 );
 assert.ok(
+  rulesText.includes('isValidTicketDoc(incoming(), ticketId)'),
+  'Cloud tickets writes must be validated by isValidTicketDoc',
+);
+assert.ok(
   rulesText.includes('allow list: if false;'),
   'Room DJ subcollection must forbid unbounded list queries',
 );

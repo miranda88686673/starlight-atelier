@@ -393,6 +393,255 @@ export async function createSupportTicketInFirestore(ticket: {
   }
 }
 
+function sanitizeTicketMessagesForFirestore(
+  messages: SupportTicket['messages'],
+  fallbackAuthor: string,
+): Array<Record<string, unknown>> {
+  const safeList = Array.isArray(messages) ? messages.slice(-100) : [];
+  const cleaned = safeList
+    .filter((m) => m && typeof m.text === 'string' && m.text.trim().length > 0)
+    .map((m, idx) => {
+      const msgObj: Record<string, unknown> = {
+        id: sanitizeId(m.id || `tmsg_${Date.now()}_${idx}`, 'tmsg'),
+        senderRole:
+          m.senderRole === 'admin' || m.senderRole === 'cm' || m.senderRole === 'moderator'
+            ? m.senderRole
+            : 'player',
+        senderName: (m.senderName || fallbackAuthor || 'Jogador').trim().slice(0, 48) || 'Jogador',
+        text: m.text.trim().slice(0, 4000),
+        createdAt: typeof m.createdAt === 'number' && Number.isFinite(m.createdAt) ? m.createdAt : Date.now(),
+      };
+      if (m.sender) msgObj.sender = m.sender;
+      if (m.senderAccountId) msgObj.senderAccountId = String(m.senderAccountId).slice(0, 128);
+      if (m.senderUsername) msgObj.senderUsername = String(m.senderUsername).slice(0, 48);
+      if (m.senderStaffTier) msgObj.senderStaffTier = m.senderStaffTier;
+      if (typeof m.senderAvatarUrl === 'string' && m.senderAvatarUrl.length <= 60_000) {
+        msgObj.senderAvatarUrl = m.senderAvatarUrl;
+      }
+      return msgObj;
+    });
+
+  if (cleaned.length > 0) return cleaned;
+  return [
+    {
+      id: sanitizeId(`tmsg_${Date.now()}`, 'tmsg'),
+      senderRole: 'player',
+      senderName: fallbackAuthor.slice(0, 48) || 'Jogador',
+      text: 'Ticket de atendimento aberto.',
+      createdAt: Date.now(),
+    },
+  ];
+}
+
+function mapFirestoreDocToTicket(docId: string, d: Record<string, unknown>): SupportTicket | null {
+  const id = typeof d.id === 'string' && d.id ? d.id : docId;
+  const requesterUsername =
+    typeof d.requesterUsername === 'string' && d.requesterUsername.trim()
+      ? d.requesterUsername.trim()
+      : 'Jogador';
+  const subject =
+    typeof d.subject === 'string' && d.subject.trim()
+      ? d.subject.trim()
+      : 'Ticket de Suporte';
+  const rawCategory = d.category;
+  const category: SupportTicket['category'] =
+    typeof rawCategory === 'string' && (VALID_CATEGORIES as readonly string[]).includes(rawCategory)
+      ? (rawCategory as SupportTicket['category'])
+      : 'geral';
+  const serverRegion = pickRegion(d.serverRegion as ServerRegion | undefined);
+  const rawStatus = d.status;
+  const status: SupportTicket['status'] =
+    rawStatus === 'resolved' || rawStatus === 'answered' ? rawStatus : 'open';
+
+  const rawMsgs = Array.isArray(d.messages) ? (d.messages as Array<Record<string, unknown>>) : [];
+  const messages: SupportTicket['messages'] = rawMsgs
+    .filter((m) => m && typeof m.text === 'string' && m.text.trim())
+    .map((m, idx) => ({
+      id: typeof m.id === 'string' && m.id ? m.id : `${id}_m_${idx}`,
+      senderRole:
+        m.senderRole === 'admin' || m.senderRole === 'cm' || m.senderRole === 'moderator'
+          ? m.senderRole
+          : 'player',
+      sender:
+        m.sender === 'staff' || m.sender === 'moderator' || m.sender === 'user'
+          ? m.sender
+          : m.senderRole === 'player'
+            ? 'user'
+            : 'staff',
+      senderName: typeof m.senderName === 'string' && m.senderName ? m.senderName : requesterUsername,
+      senderAccountId: typeof m.senderAccountId === 'string' ? m.senderAccountId : undefined,
+      senderUsername: typeof m.senderUsername === 'string' ? m.senderUsername : undefined,
+      senderStaffTier: typeof m.senderStaffTier === 'string' ? (m.senderStaffTier as UserAccount['staffRoleTier']) : undefined,
+      senderAvatarUrl: typeof m.senderAvatarUrl === 'string' ? m.senderAvatarUrl : undefined,
+      text: String(m.text),
+      createdAt: resolveFirestoreTimestampMs(m.createdAt),
+    }));
+
+  const createdAt = resolveFirestoreTimestampMs(d.createdAt, id);
+  const updatedAt = resolveFirestoreTimestampMs(d.updatedAt, id);
+
+  return {
+    id,
+    requesterAccountId:
+      typeof d.requesterAccountId === 'string' && d.requesterAccountId
+        ? d.requesterAccountId
+        : typeof d.authorUid === 'string'
+          ? d.authorUid
+          : undefined,
+    requesterUsername,
+    category,
+    serverRegion,
+    subject,
+    messages,
+    status,
+    createdAt,
+    updatedAt,
+  };
+}
+
+export async function isCurrentUserFirestoreAdmin(): Promise<boolean> {
+  const current = auth.currentUser;
+  if (!current || !current.emailVerified) return false;
+  if (current.email?.toLowerCase() === ADMIN_OWNER_EMAIL) return true;
+  try {
+    const snap = await getDoc(doc(db, 'admins', sanitizeId(current.uid, 'usr')));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function saveTicketToFirestore(ticket: SupportTicket): Promise<boolean> {
+  const current = auth.currentUser;
+  if (!current || !current.emailVerified) return false;
+
+  const ticketId = sanitizeId(ticket.id, 'tkt');
+  const authorUid = sanitizeId(current.uid, 'usr');
+  const requesterAccountId = sanitizeId(ticket.requesterAccountId || current.uid, 'usr');
+  const rawName = (ticket.requesterUsername || 'Jogador').trim().slice(0, 48);
+  const requesterUsername = rawName.length >= 2 ? rawName : 'Jogador';
+  const rawSubject = (ticket.subject || 'Suporte').trim().slice(0, 120);
+  const subject = rawSubject.length >= 2 ? rawSubject : 'Suporte';
+  const category =
+    ticket.category && (VALID_CATEGORIES as readonly string[]).includes(ticket.category)
+      ? ticket.category
+      : 'geral';
+  const serverRegion = pickRegion(ticket.serverRegion);
+  const messages = sanitizeTicketMessagesForFirestore(ticket.messages, requesterUsername);
+
+  const ticketPath = `tickets/${ticketId}`;
+  try {
+    await setDoc(doc(db, 'tickets', ticketId), {
+      id: ticketId,
+      authorUid,
+      requesterAccountId,
+      requesterUsername,
+      category,
+      serverRegion,
+      subject,
+      status: 'open',
+      messages,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, ticketPath);
+  }
+}
+
+export async function updateTicketInFirestore(ticket: SupportTicket): Promise<boolean> {
+  const current = auth.currentUser;
+  if (!current || !current.emailVerified) return false;
+
+  const ticketId = sanitizeId(ticket.id, 'tkt');
+  const ticketPath = `tickets/${ticketId}`;
+  const ticketRef = doc(db, 'tickets', ticketId);
+  const safeStatus: SupportTicket['status'] =
+    ticket.status === 'resolved' || ticket.status === 'answered' ? ticket.status : 'open';
+  const messages = sanitizeTicketMessagesForFirestore(
+    ticket.messages,
+    ticket.requesterUsername || 'Jogador',
+  );
+
+  try {
+    const existingSnap = await getDoc(ticketRef);
+    if (!existingSnap.exists()) {
+      return await saveTicketToFirestore(ticket);
+    }
+    await updateDoc(ticketRef, {
+      messages,
+      status: safeStatus,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, ticketPath);
+  }
+}
+
+export async function listTicketsFromFirestore(isStaffAdmin: boolean): Promise<SupportTicket[]> {
+  const current = auth.currentUser;
+  if (!current) return [];
+
+  const safeUid = sanitizeId(current.uid, 'usr');
+  const path = 'tickets';
+  try {
+    const q = isStaffAdmin
+      ? query(collection(db, path), limit(100))
+      : query(collection(db, path), where('authorUid', '==', safeUid), limit(50));
+    const snap = await getDocs(q);
+    const items: SupportTicket[] = [];
+    snap.forEach((docSnap) => {
+      const mapped = mapFirestoreDocToTicket(docSnap.id, docSnap.data());
+      if (mapped) items.push(mapped);
+    });
+    return items.sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function subscribeTicketsFromFirestore(
+  isStaffAdmin: boolean,
+  onTickets: (tickets: SupportTicket[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  const current = auth.currentUser;
+  if (!current) {
+    return () => {};
+  }
+  const safeUid = sanitizeId(current.uid, 'usr');
+  const path = 'tickets';
+  const q = isStaffAdmin
+    ? query(collection(db, path), limit(100))
+    : query(collection(db, path), where('authorUid', '==', safeUid), limit(50));
+
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: false },
+    (snapshot) => {
+      const items: SupportTicket[] = [];
+      snapshot.forEach((docSnap) => {
+        const mapped = mapFirestoreDocToTicket(
+          docSnap.id,
+          docSnap.data({ serverTimestamps: 'estimate' }),
+        );
+        if (mapped) items.push(mapped);
+      });
+      items.sort((a, b) => b.updatedAt - a.updatedAt);
+      onTickets(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    },
+  );
+}
+
 export function subscribeUserProgressFromFirestore(
   uid: string,
   onProgress: (data: { skinTone?: string; avatarGender?: AvatarGender; level?: number; starcoins?: number }) => void,
@@ -420,9 +669,9 @@ export function subscribeUserProgressFromFirestore(
 
 export async function listMyFirestoreTickets(uid: string): Promise<Array<Record<string, unknown>>> {
   const safeUid = sanitizeId(uid, 'usr');
-  const path = 'supportTickets';
+  const path = 'tickets';
   try {
-    const q = query(collection(db, path), where('authorUid', '==', safeUid));
+    const q = query(collection(db, path), where('authorUid', '==', safeUid), limit(50));
     const snap = await getDocs(q);
     return snap.docs.map((d) => d.data());
   } catch (error) {

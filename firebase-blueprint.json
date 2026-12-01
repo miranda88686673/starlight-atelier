@@ -456,6 +456,77 @@
         "updatedAt",
         "queue"
       ]
+    },
+    "TicketDoc": {
+      "title": "TicketDoc",
+      "description": "Ticket de atendimento salvo diretamente na coleção tickets do Firestore para acompanhamento entre jogador e Staff.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterUsername": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "category": {
+          "type": "string",
+          "enum": ["login", "economia", "ban_review", "bug", "geral"]
+        },
+        "serverRegion": {
+          "type": "string",
+          "enum": ["BR", "ES", "EN"]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "answered", "resolved"]
+        },
+        "messages": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorUid",
+        "requesterAccountId",
+        "requesterUsername",
+        "category",
+        "serverRegion",
+        "subject",
+        "status",
+        "messages",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -494,6 +565,10 @@
     "/rooms/{roomId}/dj/{djDocId}": {
       "schema": { "$ref": "#/entities/RoomDjStateDoc" },
       "description": "Estado sincronizado da cabine de DJ da sala (YouTube IFrame videoId, título, startedAt e fila)."
+    },
+    "/tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/TicketDoc" },
+      "description": "Coleção principal de tickets de atendimento salvos na nuvem entre jogadores e equipe Staff."
     }
   }
 }

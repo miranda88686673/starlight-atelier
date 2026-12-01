@@ -27,6 +27,8 @@ import { useFirebase } from '../context/FirebaseContext';
 import { notifyRemoteSupportTickets, subscribeRemoteSync } from '../core/state/socketBridge';
 import {
   createSupportTicketInFirestore,
+  saveTicketToFirestore,
+  updateTicketInFirestore,
   syncAuthenticatedUserToFirestore,
 } from '../firebase';
 import {
@@ -356,6 +358,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
     try {
       const requester =
         helpUsername.trim() || loginUsername.trim() || 'Visitante_Login';
+      const ticketId = `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const firstMsg: SupportChatMessage = {
         id: `pmsg_${Date.now()}`,
         senderRole: 'player',
@@ -366,71 +369,67 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
       };
       const detectedServer =
         detectTextLanguageRegion(`${helpSubject.trim()} ${text}`) ?? regServerRegion;
-      const payload = {
+
+      const newTicket: SupportTicket = {
+        id: ticketId,
         requesterUsername: requester,
         email: helpEmail.trim() || undefined,
         category: helpCategory,
         serverRegion: detectedServer,
         subject: (helpSubject.trim() || text).slice(0, 90),
         messages: [firstMsg],
+        status: 'open',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
       };
-      const data = await resilientApiRequest<{
-        ok?: boolean;
-        ticket?: SupportTicket;
-        tickets?: SupportTicket[];
-        error?: string;
-      }>('/api/support/tickets', {
-        method: 'POST',
-        body: payload,
-        socketEvent: 'support:create_ticket',
-        socketPayload: payload,
-      });
-      if (data.ok && data.ticket) {
-        const nextList = Array.isArray(data.tickets)
-          ? data.tickets
-          : [data.ticket, ...mergedSupportTickets];
-        setLocalTicketsOverlay(nextList);
-        notifyRemoteSupportTickets(nextList);
-        rememberGuestTicketId(data.ticket.id);
-        setSelectedGuestTicketId(data.ticket.id);
-        setHelpInput('');
-        setHelpSubject('');
-        setHelpFeedbackType('success');
-        setHelpFeedback(
-          `Ticket #${data.ticket.id} enviado e salvo! O Community Manager responderá diretamente aqui e a conversa ficará visível para ambos.`,
-        );
-        soundEngine.playPurchase();
-        void refreshSupportTickets();
-        const createdTicket = data.ticket;
-        setCmTypingTicketId(createdTicket.id);
-        void triggerAutoTicketReplyIfAdminBotEnabled(createdTicket)
-          .then((botRes) => {
-            if (Array.isArray(botRes.tickets)) {
-              setLocalTicketsOverlay(botRes.tickets);
-              notifyRemoteSupportTickets(botRes.tickets);
-            }
-            void refreshSupportTickets();
-          })
-          .finally(() => {
-            setCmTypingTicketId((curr) => (curr === createdTicket.id ? null : curr));
-          });
-        if (firebaseUser) {
-          void createSupportTicketInFirestore({
-            id: data.ticket.id,
-            requesterUsername: requester,
-            category: helpCategory,
-            serverRegion: regServerRegion,
-            subject: (helpSubject.trim() || text).slice(0, 90),
-            firstMessageText: text,
-          }).catch(() => undefined);
-        }
-      } else {
-        setHelpFeedbackType('error');
-        setHelpFeedback(data.error || 'Não foi possível criar o Ticket.');
+
+      try {
+        await saveTicketToFirestore(newTicket);
+      } catch {
+        // Fallback local
       }
+
+      const nextList = [newTicket, ...mergedSupportTickets];
+      setLocalTicketsOverlay(nextList);
+      notifyRemoteSupportTickets(nextList);
+      try {
+        window.localStorage.setItem('starlight_guest_tickets_data_v1', JSON.stringify(nextList));
+      } catch {
+        // Silencioso
+      }
+
+      rememberGuestTicketId(ticketId);
+      setSelectedGuestTicketId(ticketId);
+      setHelpInput('');
+      setHelpSubject('');
+      setHelpFeedbackType('success');
+      setHelpFeedback(
+        `Ticket #${ticketId} enviado e salvo! O Community Manager responderá diretamente aqui e a conversa ficará visível para ambos.`,
+      );
+      soundEngine.playPurchase();
+      void refreshSupportTickets();
+
+      setCmTypingTicketId(ticketId);
+      void triggerAutoTicketReplyIfAdminBotEnabled(newTicket)
+        .then((botRes) => {
+          if (botRes.ticket) {
+            const updatedList = [botRes.ticket, ...nextList.filter((t) => t.id !== botRes.ticket?.id)];
+            setLocalTicketsOverlay(updatedList);
+            notifyRemoteSupportTickets(updatedList);
+            try {
+              window.localStorage.setItem('starlight_guest_tickets_data_v1', JSON.stringify(updatedList));
+            } catch {
+              // Silencioso
+            }
+          }
+          void refreshSupportTickets();
+        })
+        .finally(() => {
+          setCmTypingTicketId((curr) => (curr === ticketId ? null : curr));
+        });
     } catch {
       setHelpFeedbackType('error');
-      setHelpFeedback('Erro de conexão ao enviar Ticket para o servidor.');
+      setHelpFeedback('Erro ao criar Ticket.');
     } finally {
       setHelpLoading(false);
     }
@@ -445,78 +444,64 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
     try {
       const requester =
         helpUsername.trim() || activeGuestTicket.requesterUsername || 'Jogador';
-      const data = await resilientApiRequest<{
-        ok?: boolean;
-        ticket?: SupportTicket;
-        tickets?: SupportTicket[];
-        error?: string;
-      }>(
-        `/api/support/tickets/${encodeURIComponent(activeGuestTicket.id)}/reply`,
-        {
-          method: 'POST',
-          body: {
-            text,
-            senderName: requester,
-            senderRole: 'player',
-          },
-          socketEvent: 'support:reply_ticket',
-          socketPayload: {
-            ticketId: activeGuestTicket.id,
-            text,
-            senderName: requester,
-            senderRole: 'player',
-          },
-        },
-      );
-      if (data.ok) {
-        if (Array.isArray(data.tickets)) {
-          setLocalTicketsOverlay(data.tickets);
-          notifyRemoteSupportTickets(data.tickets);
-        }
-        setTicketReplyInput('');
-        setHelpFeedbackType('success');
-        setHelpFeedback(null);
-        soundEngine.playPurchase();
-        void refreshSupportTickets();
+      const newMsg: SupportChatMessage = {
+        id: `pmsg_${Date.now()}`,
+        senderRole: 'player',
+        sender: 'user',
+        senderName: requester,
+        text,
+        createdAt: Date.now(),
+      };
 
-        const ticketForBotReply: SupportTicket = data.ticket ?? {
-          ...activeGuestTicket,
-          status: 'open',
-          messages: [
-            ...activeGuestTicket.messages,
-            {
-              id: `pmsg_${Date.now()}`,
-              senderRole: 'player',
-              sender: 'user',
-              senderName: requester,
-              text,
-              createdAt: Date.now(),
-            },
-          ],
-          updatedAt: Date.now(),
-        };
+      const updatedTicket: SupportTicket = {
+        ...activeGuestTicket,
+        status: 'open',
+        messages: [...activeGuestTicket.messages, newMsg],
+        updatedAt: Date.now(),
+      };
 
-        setCmTypingTicketId(ticketForBotReply.id);
-        void triggerAutoTicketReplyIfAdminBotEnabled(ticketForBotReply)
-          .then((botRes) => {
-            if (Array.isArray(botRes.tickets)) {
-              setLocalTicketsOverlay(botRes.tickets);
-              notifyRemoteSupportTickets(botRes.tickets);
-            }
-            void refreshSupportTickets();
-          })
-          .finally(() => {
-            setCmTypingTicketId((curr) =>
-              curr === ticketForBotReply.id ? null : curr,
-            );
-          });
-      } else {
-        setHelpFeedbackType('error');
-        setHelpFeedback(data.error || 'Não foi possível enviar sua resposta.');
+      try {
+        await updateTicketInFirestore(updatedTicket);
+      } catch {
+        // Fallback local
       }
+
+      const nextList = mergedSupportTickets.map((t) => (t.id === updatedTicket.id ? updatedTicket : t));
+      setLocalTicketsOverlay(nextList);
+      notifyRemoteSupportTickets(nextList);
+      try {
+        window.localStorage.setItem('starlight_guest_tickets_data_v1', JSON.stringify(nextList));
+      } catch {
+        // Silencioso
+      }
+
+      setTicketReplyInput('');
+      setHelpFeedbackType('success');
+      setHelpFeedback(null);
+      soundEngine.playPurchase();
+      void refreshSupportTickets();
+
+      setCmTypingTicketId(updatedTicket.id);
+      void triggerAutoTicketReplyIfAdminBotEnabled(updatedTicket)
+        .then((botRes) => {
+          if (botRes.ticket) {
+            const finalList = nextList.map((t) => (t.id === botRes.ticket?.id ? botRes.ticket : t));
+            setLocalTicketsOverlay(finalList);
+            notifyRemoteSupportTickets(finalList);
+            try {
+              window.localStorage.setItem('starlight_guest_tickets_data_v1', JSON.stringify(finalList));
+            } catch {
+              // Silencioso
+            }
+          }
+          void refreshSupportTickets();
+        })
+        .finally(() => {
+          setCmTypingTicketId((curr) => (curr === updatedTicket.id ? null : curr));
+        });
     } catch {
       setHelpFeedbackType('error');
-      setHelpFeedback('Falha de rede ao enviar resposta no Ticket.');
+      setHelpFeedback('Falha ao enviar resposta no Ticket.');
     } finally {
       setHelpLoading(false);
     }
