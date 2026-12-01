@@ -63,6 +63,7 @@ import {
   PurchasableWallpaperItem,
   RoomAvatarPresence,
   RoomBackdropTheme,
+  RoomChatMessage,
   RoomDef,
   RoomDjQueuedTrack,
   RoomDjTrack,
@@ -105,6 +106,19 @@ import {
   subscribeRoomDjStateFromFirestore,
   syncRoomDjStateToFirestore,
 } from '../firebase';
+import {
+  clearRoomChatMessagesRtdb,
+  publishCustomRoomRtdb,
+  publishRoomChatMessage,
+  publishRoomDjTrackRtdb,
+  publishRoomPlayerPresence,
+  removeCustomRoomRtdb,
+  removeRoomPlayerPresence,
+  subscribeCustomRoomsRtdb,
+  subscribeRoomChatMessages,
+  subscribeRoomDjTrackRtdb,
+  subscribeRoomPlayers,
+} from '../services/realtimeMultiplayer';
 import { useFirebase } from '../context/FirebaseContext';
 import {
   evaluateMessageWithSentinelBot,
@@ -433,10 +447,16 @@ export const RoomView: React.FC<RoomViewProps> = ({
     }, 15_000);
     return () => window.clearInterval(t);
   }, [activeRoomId, hasExitedRoom]);
-  const [myPos, setMyPos] = useState<{ x: number; y: number; facing: 'left' | 'right' }>(() => ({
+  const [myPos, setMyPos] = useState<{
+    x: number;
+    y: number;
+    facing: 'left' | 'right';
+    rotY: number;
+  }>(() => ({
     x: 48,
     y: Math.round((resolvedInitialRoom.walkMinY + resolvedInitialRoom.walkMaxY) / 2),
     facing: 'right',
+    rotY: 0.47,
   }));
   const [isMyWalking, setIsMyWalking] = useState(false);
   const [isMySprinting, setIsMySprinting] = useState(false);
@@ -460,6 +480,16 @@ export const RoomView: React.FC<RoomViewProps> = ({
   const virtualDirRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const keyWalkRafRef = useRef<number | null>(null);
   const lastBroadcastPosAtRef = useRef<number>(0);
+  const lastRtdbPosAtRef = useRef<number>(0);
+
+  // Estado sincronizado em tempo real via Firebase Realtime Database (compatível com Vercel estático)
+  const [rtdbPlayersByRoom, setRtdbPlayersByRoom] = useState<
+    Record<string, RoomAvatarPresence[]>
+  >({});
+  const [rtdbMessagesByRoom, setRtdbMessagesByRoom] = useState<
+    Record<string, RoomChatMessage[]>
+  >({});
+  const [rtdbCustomRooms, setRtdbCustomRooms] = useState<RoomDef[]>([]);
 
   const [clickMarker, setClickMarker] = useState<{ x: number; y: number } | null>(null);
   const clickMarkerTimerRef = useRef<number | null>(null);
@@ -675,8 +705,15 @@ export const RoomView: React.FC<RoomViewProps> = ({
       const override = snapshot.officialOverrides?.[g.id];
       return override ? { ...g, ...override } : g;
     });
-    return [...mergedGlobals, ...snapshot.customRooms];
-  }, [snapshot.customRooms, snapshot.officialOverrides]);
+    const customMap = new Map<string, RoomDef>();
+    for (const r of rtdbCustomRooms) {
+      if (r?.id) customMap.set(r.id, r);
+    }
+    for (const r of snapshot.customRooms) {
+      if (r?.id) customMap.set(r.id, r);
+    }
+    return [...mergedGlobals, ...Array.from(customMap.values())];
+  }, [snapshot.customRooms, snapshot.officialOverrides, rtdbCustomRooms]);
 
   const activeRoom =
     allRooms.find((r) => r.id === activeRoomId) ?? GLOBAL_ROOMS[0];
@@ -708,14 +745,26 @@ export const RoomView: React.FC<RoomViewProps> = ({
 
   const roomCounts = useMemo(() => {
     const counts: Record<string, number> = {};
+    const seenIdsByRoom: Record<string, Set<string>> = {};
     allRooms.forEach((r) => {
       counts[r.id] = 0;
+      seenIdsByRoom[r.id] = new Set<string>();
     });
     Object.values(snapshot.presences).forEach((p) => {
-      counts[p.roomId] = (counts[p.roomId] ?? 0) + 1;
+      if (!seenIdsByRoom[p.roomId]) seenIdsByRoom[p.roomId] = new Set<string>();
+      seenIdsByRoom[p.roomId].add(p.clientId);
+    });
+    Object.entries(rtdbPlayersByRoom).forEach(([rid, list]) => {
+      if (!seenIdsByRoom[rid]) seenIdsByRoom[rid] = new Set<string>();
+      list.forEach((p) => {
+        if (p?.clientId) seenIdsByRoom[rid].add(p.clientId);
+      });
+    });
+    Object.entries(seenIdsByRoom).forEach(([rid, set]) => {
+      counts[rid] = set.size;
     });
     return counts;
-  }, [allRooms, snapshot.presences]);
+  }, [allRooms, snapshot.presences, rtdbPlayersByRoom]);
 
   const filteredLobbyRooms = useMemo(() => {
     const regionalRooms = allRooms.filter((room) => {
@@ -807,6 +856,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
 
     return {
       clientId,
+      accountId: user.id,
       username: user.username,
       role: user.role,
       staffRoleTier: user.staffRoleTier,
@@ -817,6 +867,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
       x: pos.x,
       y: pos.y,
       facing: pos.facing,
+      rotY: isMySeatedRef.current ? 0 : pos.rotY,
       isSeated: isMySeatedRef.current,
       moveMode: computedMoveMode,
       activeDanceId: activeDanceIdRef.current,
@@ -832,6 +883,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
       lastMessageAt: activeSpeech?.at,
     };
   };
+
+  const buildMyPresenceRef = useRef(buildMyPresence);
+  buildMyPresenceRef.current = buildMyPresence;
 
   // Garante retorno seguro ao Lounge apenas se a sala atual realmente deixou de existir ou se o avatar foi expulso
   useEffect(() => {
@@ -891,8 +945,10 @@ export const RoomView: React.FC<RoomViewProps> = ({
         setSnapshot(readRoomsSnapshot());
         return;
       }
-      const refreshed = upsertAvatarPresence(buildMyPresence(), channelRef.current);
+      const myPresence = buildMyPresence();
+      const refreshed = upsertAvatarPresence(myPresence, channelRef.current);
       setSnapshot(refreshed);
+      void publishRoomPlayerPresence(activeRoomIdRef.current, myPresence);
     }, 4000);
 
     const bubbleTicker = window.setInterval(() => {
@@ -901,6 +957,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
 
     const handleBeforeUnload = () => {
       removeAvatarPresence(clientId, channelRef.current);
+      void removeRoomPlayerPresence(activeRoomIdRef.current, clientId);
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
 
@@ -986,7 +1043,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
         const fallbackId = (notice.fallbackRoomId || 'lounge_principal') as RoomId;
         const fallbackRoom =
           GLOBAL_ROOMS.find((r) => r.id === fallbackId) ?? GLOBAL_ROOMS[0];
-        const safePos = { x: 48, y: 72, facing: 'right' as const };
+        const safePos = { x: 48, y: 72, facing: 'right' as const, rotY: 0.47 };
         activeRoomIdRef.current = fallbackRoom.id;
         myPosRef.current = safePos;
         saveCurrentRoomId(currentUserRef.current.id, fallbackRoom.id);
@@ -1005,8 +1062,13 @@ export const RoomView: React.FC<RoomViewProps> = ({
       },
     });
 
+    const unsubscribeCustomRoomsRtdb = subscribeCustomRoomsRtdb((rooms) => {
+      setRtdbCustomRooms(rooms);
+    });
+
     return () => {
       unsubscribeSocket();
+      unsubscribeCustomRoomsRtdb();
       if (walkRafRef.current !== null) {
         window.cancelAnimationFrame(walkRafRef.current);
         walkRafRef.current = null;
@@ -1025,22 +1087,72 @@ export const RoomView: React.FC<RoomViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientId]);
 
-  // Sincroniza visual oficial (MeDoll ou Foto) e posição com throttling leve durante caminhada
+  // Assina em tempo real jogadores, chat e Cabine DJ da sala atual via Firebase RTDB
+  useEffect(() => {
+    if (hasExitedRoom || !activeRoomId) {
+      return;
+    }
+
+    const myInitial = buildMyPresenceRef.current();
+    void publishRoomPlayerPresence(activeRoomId, myInitial);
+
+    const unsubPlayers = subscribeRoomPlayers(
+      activeRoomId,
+      clientId,
+      () => (hasExitedRoomRef.current ? null : buildMyPresenceRef.current()),
+      (players) => {
+        setRtdbPlayersByRoom((prev) => ({
+          ...prev,
+          [activeRoomId]: players,
+        }));
+      },
+    );
+
+    const unsubMessages = subscribeRoomChatMessages(activeRoomId, (msgs) => {
+      setRtdbMessagesByRoom((prev) => ({
+        ...prev,
+        [activeRoomId]: msgs,
+      }));
+    });
+
+    const unsubDj = subscribeRoomDjTrackRtdb(activeRoomId, (rtdbTrack) => {
+      if (rtdbTrack) {
+        const nextSnap = setRoomDjTrack(activeRoomId, rtdbTrack, channelRef.current);
+        setSnapshot(nextSnap);
+      }
+    });
+
+    return () => {
+      unsubPlayers();
+      unsubMessages();
+      unsubDj();
+      void removeRoomPlayerPresence(activeRoomId, clientId);
+    };
+  }, [activeRoomId, hasExitedRoom, clientId]);
+
+  // Sincroniza visual oficial (MeDoll ou Foto), posição e rotação 3D (rotY)
   useEffect(() => {
     if (hasExitedRoomRef.current) return;
     const now = Date.now();
-    if (isMyWalking && now - lastBroadcastPosAtRef.current < 220) {
-      return;
+    const myPresence = buildMyPresence();
+
+    if (!isMyWalking || now - lastBroadcastPosAtRef.current >= 220) {
+      lastBroadcastPosAtRef.current = now;
+      const updated = upsertAvatarPresence(myPresence, channelRef.current);
+      setSnapshot(updated);
     }
-    lastBroadcastPosAtRef.current = now;
-    const updated = upsertAvatarPresence(buildMyPresence(), channelRef.current);
-    setSnapshot(updated);
+
+    if (!isMyWalking || now - lastRtdbPosAtRef.current >= 120) {
+      lastRtdbPosAtRef.current = now;
+      void publishRoomPlayerPresence(activeRoomId, myPresence);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeRoomId,
     myPos.x,
     myPos.y,
     myPos.facing,
+    myPos.rotY,
     isMyWalking,
     isMySprinting,
     myLastJumpAt,
@@ -1134,10 +1246,14 @@ export const RoomView: React.FC<RoomViewProps> = ({
           prev.x + nx * speed * dt,
           prev.y + ny * speed * 0.72 * dt,
         );
+        const dxWorld = nx * 7.55;
+        const dzWorld = ny * 0.72 * 5.05;
+        const nextRotY = Number(Math.atan2(dxWorld, dzWorld).toFixed(3));
         return {
           x: safe.x,
           y: safe.y,
           facing: nx < -0.15 ? 'left' : nx > 0.15 ? 'right' : prev.facing,
+          rotY: nextRotY,
         };
       });
 
@@ -1213,10 +1329,19 @@ export const RoomView: React.FC<RoomViewProps> = ({
   }, [activeRoom.walkMinY, activeRoom.walkMaxY, activeRoom.interactiveProps]);
 
   const avatarsInRoom = useMemo(() => {
-    return Object.values(snapshot.presences)
-      .filter((p) => p.roomId === activeRoomId)
-      .sort((a, b) => a.y - b.y);
-  }, [snapshot.presences, activeRoomId]);
+    const byClient = new Map<string, RoomAvatarPresence>();
+    for (const p of Object.values(snapshot.presences)) {
+      if (p.roomId === activeRoomId) {
+        byClient.set(p.clientId, p);
+      }
+    }
+    for (const rp of rtdbPlayersByRoom[activeRoomId] ?? []) {
+      if (rp?.clientId && rp.clientId !== clientId) {
+        byClient.set(rp.clientId, { ...rp, roomId: activeRoomId });
+      }
+    }
+    return Array.from(byClient.values()).sort((a, b) => a.y - b.y);
+  }, [snapshot.presences, rtdbPlayersByRoom, activeRoomId, clientId]);
 
   // Enriquece avatares apenas com o cargo válido DENTRO desta sala (Suporte Oficial em sala oficial, ou emprego simples local em sala de usuário)
   const enrichedAvatarsInRoom = useMemo(() => {
@@ -1241,13 +1366,30 @@ export const RoomView: React.FC<RoomViewProps> = ({
 
   const serverAvatarCounts = useMemo(() => {
     const counts: Record<ServerRegion, number> = { BR: 0, ES: 0, EN: 0 };
+    const seen = new Set<string>();
     Object.values(snapshot.presences).forEach((p) => {
+      if (!p?.clientId || seen.has(p.clientId)) return;
+      seen.add(p.clientId);
       const room = allRooms.find((r) => r.id === p.roomId);
       const srv: ServerRegion = room?.serverRegion ?? 'BR';
       counts[srv] += 1;
     });
+    Object.entries(rtdbPlayersByRoom).forEach(([rid, list]) => {
+      const room = allRooms.find((r) => r.id === rid);
+      const srv: ServerRegion = room?.serverRegion ?? 'BR';
+      list.forEach((p) => {
+        if (!p?.clientId || seen.has(p.clientId)) return;
+        seen.add(p.clientId);
+        counts[srv] += 1;
+      });
+    });
     return counts;
-  }, [allRooms, snapshot.presences]);
+  }, [allRooms, snapshot.presences, rtdbPlayersByRoom]);
+
+  const totalOnlineAvatars = useMemo(
+    () => serverAvatarCounts.BR + serverAvatarCounts.ES + serverAvatarCounts.EN,
+    [serverAvatarCounts],
+  );
 
   const cancelWalkAnimation = () => {
     if (walkRafRef.current !== null) {
@@ -1258,6 +1400,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
   };
 
   const handleExitRoom = () => {
+    const exitingRoomId = activeRoomIdRef.current;
     cancelWalkAnimation();
     setIsMySeated(false);
     setShowDjModal(false);
@@ -1269,9 +1412,11 @@ export const RoomView: React.FC<RoomViewProps> = ({
     soundEngine.playEquip();
     const updatedSnap = removeAvatarPresence(clientId, channelRef.current);
     setSnapshot(updatedSnap);
+    void removeRoomPlayerPresence(exitingRoomId, clientId);
   };
 
   const enterRoomDirectly = (room: RoomDef) => {
+    const prevRoomId = activeRoomIdRef.current;
     cancelWalkAnimation();
     setIsMySeated(false);
     hasExitedRoomRef.current = false;
@@ -1279,10 +1424,11 @@ export const RoomView: React.FC<RoomViewProps> = ({
     setSavedExitedRoomsMode(currentUser.id, false);
     soundEngine.playEquip();
     setRoomAlert(null);
-    const nextPos: { x: number; y: number; facing: 'left' | 'right' } = {
+    const nextPos: { x: number; y: number; facing: 'left' | 'right'; rotY: number } = {
       x: 48,
       y: Math.round((room.walkMinY + room.walkMaxY) / 2),
       facing: 'right',
+      rotY: 0.47,
     };
     activeRoomIdRef.current = room.id;
     myPosRef.current = nextPos;
@@ -1290,11 +1436,13 @@ export const RoomView: React.FC<RoomViewProps> = ({
     setActiveServer(room.serverRegion ?? 'BR');
     setActiveRoomId(room.id);
     setMyPos(nextPos);
-    const updatedSnap = upsertAvatarPresence(
-      buildMyPresence(nextPos, room.id),
-      channelRef.current,
-    );
+    const nextPresence = buildMyPresence(nextPos, room.id);
+    const updatedSnap = upsertAvatarPresence(nextPresence, channelRef.current);
     setSnapshot(updatedSnap);
+    if (prevRoomId && prevRoomId !== room.id) {
+      void removeRoomPlayerPresence(prevRoomId, clientId);
+    }
+    void publishRoomPlayerPresence(room.id, nextPresence);
   };
 
   const handleSelectRoom = (room: RoomDef) => {
@@ -1373,6 +1521,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
     soundEngine.playPurchase();
     const nextSnap = createCustomRoom(created, channelRef.current);
     setSnapshot(nextSnap);
+    void publishCustomRoomRtdb(created);
     setShowCreateModal(false);
     setNewRoomName('');
     setNewRoomSubtitle('');
@@ -1416,6 +1565,8 @@ export const RoomView: React.FC<RoomViewProps> = ({
         channelRef.current,
       );
       setSnapshot(nextSnap);
+      const updatedRoom = nextSnap.customRooms.find((r) => r.id === activeRoom.id);
+      if (updatedRoom) void publishCustomRoomRtdb(updatedRoom);
       soundEngine.playEquip();
     } catch {
       // ignore error
@@ -1432,6 +1583,8 @@ export const RoomView: React.FC<RoomViewProps> = ({
       channelRef.current,
     );
     setSnapshot(nextSnap);
+    const updatedRoom = nextSnap.customRooms.find((r) => r.id === activeRoom.id);
+    if (updatedRoom) void publishCustomRoomRtdb(updatedRoom);
     soundEngine.playModAction();
   };
 
@@ -1446,6 +1599,8 @@ export const RoomView: React.FC<RoomViewProps> = ({
       channelRef.current,
     );
     setSnapshot(nextSnap);
+    const updatedRoom = nextSnap.customRooms.find((r) => r.id === activeRoom.id);
+    if (updatedRoom) void publishCustomRoomRtdb(updatedRoom);
   };
 
   const handleKickFromMyRoom = (guest: RoomAvatarPresence) => {
@@ -1462,8 +1617,10 @@ export const RoomView: React.FC<RoomViewProps> = ({
 
   const handleDeleteMyRoom = () => {
     if (!activeRoom.isCustom) return;
+    const deletedRoomId = activeRoom.id;
     soundEngine.playModAction();
-    const nextSnap = deleteCustomRoom(activeRoom.id, channelRef.current);
+    const nextSnap = deleteCustomRoom(deletedRoomId, channelRef.current);
+    void removeCustomRoomRtdb(deletedRoomId);
     setConfirmCloseRoom(false);
     activeRoomIdRef.current = 'lounge_party';
     saveCurrentRoomId(currentUser.id, 'lounge_party');
@@ -1702,7 +1859,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
     if (isCurrentRoomOfficial && canManageOfficialRooms) {
       updateOfficialRoomSettings([activeRoom.id], { interactiveProps: currentProps }, channelRef.current);
     } else if (activeRoom.isCustom) {
-      updateCustomRoomProps(activeRoom.id, currentProps, channelRef.current);
+      const nextSnap = updateCustomRoomProps(activeRoom.id, currentProps, channelRef.current);
+      const updatedRoom = nextSnap.customRooms.find((r) => r.id === activeRoom.id);
+      if (updatedRoom) void publishCustomRoomRtdb(updatedRoom);
     }
     setSnapshot(readRoomsSnapshot());
   };
@@ -1720,7 +1879,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
     if (isCurrentRoomOfficial && canManageOfficialRooms) {
       updateOfficialRoomSettings([activeRoom.id], { interactiveProps: currentProps }, channelRef.current);
     } else if (activeRoom.isCustom) {
-      updateCustomRoomProps(activeRoom.id, currentProps, channelRef.current);
+      const nextSnap = updateCustomRoomProps(activeRoom.id, currentProps, channelRef.current);
+      const updatedRoom = nextSnap.customRooms.find((r) => r.id === activeRoom.id);
+      if (updatedRoom) void publishCustomRoomRtdb(updatedRoom);
     }
     setSnapshot(readRoomsSnapshot());
   };
@@ -1731,7 +1892,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
     if (isCurrentRoomOfficial && canManageOfficialRooms) {
       updateOfficialRoomSettings([activeRoom.id], { interactiveProps: currentProps }, channelRef.current);
     } else if (activeRoom.isCustom) {
-      updateCustomRoomProps(activeRoom.id, currentProps, channelRef.current);
+      const nextSnap = updateCustomRoomProps(activeRoom.id, currentProps, channelRef.current);
+      const updatedRoom = nextSnap.customRooms.find((r) => r.id === activeRoom.id);
+      if (updatedRoom) void publishCustomRoomRtdb(updatedRoom);
     }
     setSnapshot(readRoomsSnapshot());
     if (selectedPropId === propId) {
@@ -1779,7 +1942,9 @@ export const RoomView: React.FC<RoomViewProps> = ({
     if (isCurrentRoomOfficial && canManageOfficialRooms) {
       updateOfficialRoomSettings([activeRoom.id], { interactiveProps: currentProps }, channelRef.current);
     } else if (activeRoom.isCustom) {
-      updateCustomRoomProps(activeRoom.id, currentProps, channelRef.current);
+      const nextSnap = updateCustomRoomProps(activeRoom.id, currentProps, channelRef.current);
+      const updatedRoom = nextSnap.customRooms.find((r) => r.id === activeRoom.id);
+      if (updatedRoom) void publishCustomRoomRtdb(updatedRoom);
     }
 
     setSnapshot(readRoomsSnapshot());
@@ -2000,22 +2165,25 @@ export const RoomView: React.FC<RoomViewProps> = ({
     djControllerRef.current?.unlockAudio();
     const nextSnap = setRoomDjTrack(activeRoomId, newTrack, channelRef.current);
     setSnapshot(nextSnap);
+    void publishRoomDjTrackRtdb(activeRoomId, newTrack);
     void syncRoomDjStateToFirestore(activeRoomId, newTrack).catch(() => undefined);
 
+    const djMsg = {
+      id: `msg_dj_${Date.now()}`,
+      roomId: activeRoomId,
+      senderUsername: 'Cabine de DJ 🎧',
+      senderRole: 'system' as const,
+      text: `🎶 Nova música tocando: "${newTrack.title}" (selecionada por ${newTrack.addedBy})`,
+      createdAt: Date.now(),
+    };
     const noticeSnap = appendRoomMessage(
       activeRoomId,
-      {
-        id: `msg_dj_${Date.now()}`,
-        roomId: activeRoomId,
-        senderUsername: 'Cabine de DJ 🎧',
-        senderRole: 'system',
-        text: `🎶 Nova música tocando: "${newTrack.title}" (selecionada por ${newTrack.addedBy})`,
-        createdAt: Date.now(),
-      },
+      djMsg,
       null,
       channelRef.current,
     );
     setSnapshot(noticeSnap);
+    void publishRoomChatMessage(activeRoomId, djMsg);
   };
 
   const handleAddToDjQueue = (item: RoomDjQueuedTrack) => {
@@ -2040,6 +2208,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
       channelRef.current,
     );
     setSnapshot(nextSnap);
+    void publishRoomDjTrackRtdb(activeRoomId, nextTrack);
     void syncRoomDjStateToFirestore(activeRoomId, nextTrack).catch(() => undefined);
   };
 
@@ -2055,6 +2224,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
       channelRef.current,
     );
     setSnapshot(nextSnap);
+    void publishRoomDjTrackRtdb(activeRoomId, nextTrack);
     void syncRoomDjStateToFirestore(activeRoomId, nextTrack).catch(() => undefined);
   };
 
@@ -2095,6 +2265,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
           channelRef.current,
         );
         setSnapshot(nextSnap);
+        void publishRoomDjTrackRtdb(activeRoomId, nextTrack);
         void syncRoomDjStateToFirestore(activeRoomId, nextTrack).catch(() => undefined);
       } else if (currentRoomDjTrack?.isPlaying) {
         controller.syncTrack({
@@ -2111,22 +2282,25 @@ export const RoomView: React.FC<RoomViewProps> = ({
     soundEngine.playModAction();
     const nextSnap = clearRoomDjTrack(activeRoomId, channelRef.current);
     setSnapshot(nextSnap);
+    void publishRoomDjTrackRtdb(activeRoomId, null);
     void syncRoomDjStateToFirestore(activeRoomId, null).catch(() => undefined);
 
+    const stopMsg = {
+      id: `msg_dj_stop_${Date.now()}`,
+      roomId: activeRoomId,
+      senderUsername: 'Cabine de DJ 🎧',
+      senderRole: 'system' as const,
+      text: `⏹️ A música da sala foi pausada por ${currentUser.username}.`,
+      createdAt: Date.now(),
+    };
     const noticeSnap = appendRoomMessage(
       activeRoomId,
-      {
-        id: `msg_dj_stop_${Date.now()}`,
-        roomId: activeRoomId,
-        senderUsername: 'Cabine de DJ 🎧',
-        senderRole: 'system',
-        text: `⏹️ A música da sala foi pausada por ${currentUser.username}.`,
-        createdAt: Date.now(),
-      },
+      stopMsg,
       null,
       channelRef.current,
     );
     setSnapshot(noticeSnap);
+    void publishRoomChatMessage(activeRoomId, stopMsg);
   };
 
   const walkAvatarToTarget = (
@@ -2155,6 +2329,12 @@ export const RoomView: React.FC<RoomViewProps> = ({
 
     const nextFacing: 'left' | 'right' =
       Math.abs(dx) > 0.6 ? (dx < 0 ? 'left' : 'right') : startPos.facing;
+    const dxWorld = (dx / 50) * 7.55;
+    const dzWorld = (dy / 50) * 5.05;
+    const targetRotY =
+      Math.hypot(dxWorld, dzWorld) > 0.001
+        ? Number(Math.atan2(dxWorld, dzWorld).toFixed(3))
+        : startPos.rotY;
 
     cancelWalkAnimation();
     setIsMySeated(false);
@@ -2167,7 +2347,12 @@ export const RoomView: React.FC<RoomViewProps> = ({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (dist < 0.8 || prefersReducedMotion) {
-      setMyPos({ x: targetX, y: targetY, facing: nextFacing });
+      setMyPos({
+        x: targetX,
+        y: targetY,
+        facing: nextFacing,
+        rotY: sitOnArrival ? 0 : targetRotY,
+      });
       setIsMySeated(sitOnArrival);
       setIsMySprinting(false);
       return;
@@ -2188,13 +2373,18 @@ export const RoomView: React.FC<RoomViewProps> = ({
       const curX = Number((startPos.x + dx * eased).toFixed(2));
       const curY = Number((startPos.y + dy * eased).toFixed(2));
 
-      setMyPos({ x: curX, y: curY, facing: nextFacing });
+      setMyPos({ x: curX, y: curY, facing: nextFacing, rotY: targetRotY });
 
       if (t < 1) {
         walkRafRef.current = window.requestAnimationFrame(step);
       } else {
         walkRafRef.current = null;
-        setMyPos({ x: targetX, y: targetY, facing: nextFacing });
+        setMyPos({
+          x: targetX,
+          y: targetY,
+          facing: nextFacing,
+          rotY: sitOnArrival ? 0 : targetRotY,
+        });
         setIsMyWalking(false);
         setIsMySprinting(false);
         setIsMySeated(sitOnArrival);
@@ -2228,7 +2418,23 @@ export const RoomView: React.FC<RoomViewProps> = ({
   };
 
   const activeSentinelBot = getSentinelAiBotForServer(activeRoomServer);
-  const roomMessages = snapshot.messagesByRoom[activeRoomId] ?? [];
+  const roomMessages = useMemo(() => {
+    const byId = new Map<string, RoomChatMessage>();
+    for (const m of snapshot.messagesByRoom[activeRoomId] ?? []) {
+      if (m?.id) byId.set(m.id, m);
+    }
+    for (const m of rtdbMessagesByRoom[activeRoomId] ?? []) {
+      if (m?.id) byId.set(m.id, m);
+    }
+    return Array.from(byId.values())
+      .sort((a, b) => {
+        if ((a.createdAt || 0) !== (b.createdAt || 0)) {
+          return (a.createdAt || 0) - (b.createdAt || 0);
+        }
+        return a.id.localeCompare(b.id);
+      })
+      .slice(-80);
+  }, [snapshot.messagesByRoom, rtdbMessagesByRoom, activeRoomId]);
   const myMuteEntry = mutedUsers?.[normalizeUsername(currentUser.username)];
   const myMutedUntil =
     myMuteEntry && myMuteEntry.until > nowTs ? myMuteEntry.until : null;
@@ -2269,20 +2475,24 @@ export const RoomView: React.FC<RoomViewProps> = ({
         sentinelCheck.action !== 'none'
       ) {
         soundEngine.playModAction();
+        const modNoticeMsg: RoomChatMessage = {
+          id: `msg_bot_mod_${Date.now()}`,
+          roomId: activeRoomId,
+          senderUsername: sentinelCheck.bot.username,
+          senderRole: 'admin',
+          senderStaffTier: sentinelCheck.bot.staffRoleTier,
+          senderIsVip: Boolean(sentinelCheck.bot.isVip),
+          text: sentinelCheck.publicChatNotice,
+          createdAt: Date.now(),
+        };
         const noticeSnap = appendRoomMessage(
           activeRoomId,
-          {
-            id: `msg_bot_mod_${Date.now()}`,
-            roomId: activeRoomId,
-            senderUsername: `Moderador (${activeRoomServer})`,
-            senderRole: 'system',
-            text: sentinelCheck.publicChatNotice,
-            createdAt: Date.now(),
-          },
+          modNoticeMsg,
           null,
           channelRef.current,
         );
         setSnapshot(noticeSnap);
+        void publishRoomChatMessage(activeRoomId, modNoticeMsg);
 
         onSentinelModerationAction({
           bot: sentinelCheck.bot,
@@ -2315,26 +2525,28 @@ export const RoomView: React.FC<RoomViewProps> = ({
     const messageId = `msg_${nowTime}_${Math.random().toString(36).slice(2, 5)}`;
     myLastSpeechRef.current = { text, at: nowTime };
 
+    const chatMessagePayload = {
+      id: messageId,
+      roomId: activeRoomId,
+      senderUsername: currentUser.username,
+      senderRole: currentUser.role,
+      senderStaffTier: currentUser.staffRoleTier,
+      senderIsVip: isVipAccount(currentUser),
+      text,
+      createdAt: nowTime,
+      senderAvatar: {
+        equipped: playerState.equipped,
+        skinTone: playerState.skinTone,
+        avatarGender: playerState.avatarGender,
+        customAvatarUrl: playerState.customAvatarUrl,
+        avatarDisplayMode: playerState.avatarDisplayMode,
+      },
+    };
+
     soundEngine.playEquip();
     let nextSnap = appendRoomMessage(
       activeRoomId,
-      {
-        id: messageId,
-        roomId: activeRoomId,
-        senderUsername: currentUser.username,
-        senderRole: currentUser.role,
-        senderStaffTier: currentUser.staffRoleTier,
-        senderIsVip: isVipAccount(currentUser),
-        text,
-        createdAt: nowTime,
-        senderAvatar: {
-          equipped: playerState.equipped,
-          skinTone: playerState.skinTone,
-          avatarGender: playerState.avatarGender,
-          customAvatarUrl: playerState.customAvatarUrl,
-          avatarDisplayMode: playerState.avatarDisplayMode,
-        },
-      },
+      chatMessagePayload,
       clientId,
       channelRef.current,
     );
@@ -2354,6 +2566,8 @@ export const RoomView: React.FC<RoomViewProps> = ({
     }
 
     setSnapshot(nextSnap);
+    void publishRoomChatMessage(activeRoomId, chatMessagePayload);
+    void publishRoomPlayerPresence(activeRoomId, buildMyPresence());
     return { blocked: false, messageId };
   };
 
@@ -2420,20 +2634,22 @@ export const RoomView: React.FC<RoomViewProps> = ({
       return { ok: false, error: banResult.error ?? 'Não foi possível aplicar o banimento.' };
     }
 
+    const banNoticeMsg: RoomChatMessage = {
+      id: `msg_ban_${Date.now()}`,
+      roomId: activeRoomId,
+      senderUsername: `Moderação (${activeRoomServer})`,
+      senderRole: 'system',
+      text: `${targetNormalized} foi suspensa no Servidor ${activeRoomServer} por ${currentUser.username}.`,
+      createdAt: Date.now(),
+    };
     const nextSnap = appendRoomMessage(
       activeRoomId,
-      {
-        id: `msg_ban_${Date.now()}`,
-        roomId: activeRoomId,
-        senderUsername: `Moderação (${activeRoomServer})`,
-        senderRole: 'system',
-        text: `${targetNormalized} foi suspensa no Servidor ${activeRoomServer} por ${currentUser.username}.`,
-        createdAt: Date.now(),
-      },
+      banNoticeMsg,
       null,
       channelRef.current,
     );
     setSnapshot(nextSnap);
+    void publishRoomChatMessage(activeRoomId, banNoticeMsg);
     return { ok: true };
   };
 
@@ -2455,20 +2671,22 @@ export const RoomView: React.FC<RoomViewProps> = ({
         server: activeRoomServer,
         roomId: activeRoomId,
       });
+      const reportNoticeMsg: RoomChatMessage = {
+        id: `msg_rep_${Date.now()}`,
+        roomId: activeRoomId,
+        senderUsername: `Moderação (${activeRoomServer})`,
+        senderRole: 'system',
+        text: res.publicChatNotice,
+        createdAt: Date.now(),
+      };
       const nextSnap = appendRoomMessage(
         activeRoomId,
-        {
-          id: `msg_rep_${Date.now()}`,
-          roomId: activeRoomId,
-          senderUsername: `Moderação (${activeRoomServer})`,
-          senderRole: 'system',
-          text: res.publicChatNotice,
-          createdAt: Date.now(),
-        },
+        reportNoticeMsg,
         null,
         channelRef.current,
       );
       setSnapshot(nextSnap);
+      void publishRoomChatMessage(activeRoomId, reportNoticeMsg);
       onReportFiled?.();
       return null;
     }
@@ -2494,6 +2712,8 @@ export const RoomView: React.FC<RoomViewProps> = ({
       soundEngine.playModAction();
       const cleared = clearRoomMessages(activeRoomId, channelRef.current);
       setSnapshot(cleared);
+      setRtdbMessagesByRoom((prev) => ({ ...prev, [activeRoomId]: [] }));
+      void clearRoomChatMessagesRtdb(activeRoomId);
       void clearRoomMessagesInFirestore(activeRoomId).catch(() => {});
       return null;
     }
@@ -2519,20 +2739,22 @@ export const RoomView: React.FC<RoomViewProps> = ({
         0,
         180,
       );
+      const sysMessage = {
+        id: sysId,
+        roomId: activeRoomId,
+        senderUsername: sysSender,
+        senderRole: 'system' as const,
+        text: sysText,
+        createdAt: Date.now(),
+      };
       const nextSnap = appendRoomMessage(
         activeRoomId,
-        {
-          id: sysId,
-          roomId: activeRoomId,
-          senderUsername: sysSender,
-          senderRole: 'system',
-          text: sysText,
-          createdAt: Date.now(),
-        },
+        sysMessage,
         null,
         channelRef.current,
       );
       setSnapshot(nextSnap);
+      void publishRoomChatMessage(activeRoomId, sysMessage);
       void sendRoomMessageToFirestore({
         id: sysId,
         roomId: activeRoomId,
@@ -2596,7 +2818,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#44403C] font-mono-num">
               <Users className="w-4 h-4 text-[#C8235D]" />
-              {Object.keys(snapshot.presences).length} avatares online
+              {totalOnlineAvatars} avatares online
             </span>
 
             {!hasExitedRoom && (
@@ -4606,13 +4828,15 @@ export const RoomView: React.FC<RoomViewProps> = ({
                 <span className="text-[11px] font-semibold text-[#57534E]">
                   Moderação de visitantes:
                 </span>
-                {avatarsInRoom.filter((a) => a.clientId !== clientId && !a.isBot).length === 0 ? (
+                {avatarsInRoom.filter(
+                  (a) => a.clientId !== clientId && a.role !== 'admin' && !a.staffRoleTier,
+                ).length === 0 ? (
                   <span className="text-[11px] text-[#78716C]">
                     Nenhum outro jogador na sala no momento.
                   </span>
                 ) : (
                   avatarsInRoom
-                    .filter((a) => a.clientId !== clientId && !a.isBot)
+                    .filter((a) => a.clientId !== clientId && a.role !== 'admin' && !a.staffRoleTier)
                     .map((guest) => (
                       <button
                         key={guest.clientId}
@@ -4644,7 +4868,7 @@ export const RoomView: React.FC<RoomViewProps> = ({
             modLabel={chatModLabel}
             sentinelLabel={
               activeSentinelBot
-                ? `Moderação (${activeRoomServer}): ${activeSentinelBot.displayName}`
+                ? `Staff (${activeRoomServer}): ${activeSentinelBot.displayName}`
                 : undefined
             }
             mutedUntil={myMutedUntil}

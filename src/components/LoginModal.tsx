@@ -38,6 +38,10 @@ import {
 } from '../types/game';
 import { soundEngine } from '../utils/sound';
 import { resilientApiRequest } from '../utils/apiClient';
+import {
+  detectTextLanguageRegion,
+  triggerAutoTicketReplyIfAdminBotEnabled,
+} from '../utils/botAiClient';
 import type { LoginXpAwardResult } from '../utils/levelSystem';
 import {
   ADMIN_OWNER_EMAIL,
@@ -45,6 +49,7 @@ import {
   registerAccount,
   syncAccountAndProgressFromServer,
 } from '../utils/storage';
+import { TicketMessageBubble } from './TicketMessageBubble';
 
 interface LoginModalProps {
   onAuthenticated: (
@@ -271,6 +276,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
   const [localTicketsOverlay, setLocalTicketsOverlay] = useState<SupportTicket[]>([]);
   const [selectedGuestTicketId, setSelectedGuestTicketId] = useState<string | null>(null);
   const [ticketReplyInput, setTicketReplyInput] = useState('');
+  const [cmTypingTicketId, setCmTypingTicketId] = useState<string | null>(null);
   const [savedGuestTicketIds, setSavedGuestTicketIds] = useState<string[]>(() => {
     try {
       const raw = window.localStorage.getItem(GUEST_TICKETS_STORAGE_KEY);
@@ -358,11 +364,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
         text,
         createdAt: Date.now(),
       };
+      const detectedServer =
+        detectTextLanguageRegion(`${helpSubject.trim()} ${text}`) ?? regServerRegion;
       const payload = {
         requesterUsername: requester,
         email: helpEmail.trim() || undefined,
         category: helpCategory,
-        serverRegion: regServerRegion,
+        serverRegion: detectedServer,
         subject: (helpSubject.trim() || text).slice(0, 90),
         messages: [firstMsg],
       };
@@ -393,6 +401,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
         );
         soundEngine.playPurchase();
         void refreshSupportTickets();
+        const createdTicket = data.ticket;
+        setCmTypingTicketId(createdTicket.id);
+        void triggerAutoTicketReplyIfAdminBotEnabled(createdTicket)
+          .then((botRes) => {
+            if (Array.isArray(botRes.tickets)) {
+              setLocalTicketsOverlay(botRes.tickets);
+              notifyRemoteSupportTickets(botRes.tickets);
+            }
+            void refreshSupportTickets();
+          })
+          .finally(() => {
+            setCmTypingTicketId((curr) => (curr === createdTicket.id ? null : curr));
+          });
         if (firebaseUser) {
           void createSupportTicketInFirestore({
             id: data.ticket.id,
@@ -457,6 +478,38 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
         setHelpFeedback(null);
         soundEngine.playPurchase();
         void refreshSupportTickets();
+
+        const ticketForBotReply: SupportTicket = data.ticket ?? {
+          ...activeGuestTicket,
+          status: 'open',
+          messages: [
+            ...activeGuestTicket.messages,
+            {
+              id: `pmsg_${Date.now()}`,
+              senderRole: 'player',
+              sender: 'user',
+              senderName: requester,
+              text,
+              createdAt: Date.now(),
+            },
+          ],
+          updatedAt: Date.now(),
+        };
+
+        setCmTypingTicketId(ticketForBotReply.id);
+        void triggerAutoTicketReplyIfAdminBotEnabled(ticketForBotReply)
+          .then((botRes) => {
+            if (Array.isArray(botRes.tickets)) {
+              setLocalTicketsOverlay(botRes.tickets);
+              notifyRemoteSupportTickets(botRes.tickets);
+            }
+            void refreshSupportTickets();
+          })
+          .finally(() => {
+            setCmTypingTicketId((curr) =>
+              curr === ticketForBotReply.id ? null : curr,
+            );
+          });
       } else {
         setHelpFeedbackType('error');
         setHelpFeedback(data.error || 'Não foi possível enviar sua resposta.');
@@ -1398,33 +1451,20 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onAuthenticated }) => {
                       </span>
                     </div>
 
-                    <div className="flex-1 min-h-[190px] max-h-[260px] overflow-y-auto space-y-2 py-3">
-                      {activeGuestTicket.messages.map((msg) => {
-                        const isPlayer = msg.senderRole === 'player';
-                        return (
-                          <div
-                            key={msg.id}
-                            className={`flex flex-col ${isPlayer ? 'items-end' : 'items-start'}`}
-                          >
-                            <span className="text-[10px] font-semibold text-[#5C5149] mb-0.5">
-                              {msg.senderName} ·{' '}
-                              {new Date(msg.createdAt).toLocaleTimeString('pt-BR', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
-                            <div
-                              className={`max-w-[85%] px-3 py-2 rounded-xl text-xs leading-relaxed ${
-                                isPlayer
-                                  ? 'bg-[#761334] text-white'
-                                  : 'bg-white border border-[#D4C7B6] text-[#1E1815]'
-                              }`}
-                            >
-                              {msg.text}
-                            </div>
-                          </div>
-                        );
-                      })}
+                    <div className="flex-1 min-h-[190px] max-h-[260px] overflow-y-auto space-y-3 py-3 px-1">
+                      {activeGuestTicket.messages.map((msg) => (
+                        <TicketMessageBubble
+                          key={msg.id}
+                          message={msg}
+                          staffAlign="left"
+                        />
+                      ))}
+                      {cmTypingTicketId === activeGuestTicket.id && (
+                        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-orange-50/90 border border-orange-300 text-[11px] font-medium text-orange-900 shadow-[0_0_12px_rgba(249,115,22,0.22)]">
+                          <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse" />
+                          Community Manager está escrevendo sua resposta...
+                        </div>
+                      )}
                     </div>
 
                     <form

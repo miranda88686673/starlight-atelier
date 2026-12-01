@@ -16,6 +16,68 @@ export interface ApiRequestOptions<TBody = unknown> {
   timeoutMs?: number;
 }
 
+export type BackendApiStatus = 'unknown' | 'available' | 'unavailable';
+
+let backendApiStatus: BackendApiStatus =
+  typeof import.meta !== 'undefined' &&
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+    ?.VITE_ENABLE_BACKEND_API === 'false'
+    ? 'unavailable'
+    : 'unknown';
+
+let probePromise: Promise<boolean> | null = null;
+
+export function isBackendApiAvailable(): boolean {
+  return backendApiStatus === 'available';
+}
+
+export function markBackendApiUnavailable(): void {
+  backendApiStatus = 'unavailable';
+}
+
+export async function probeBackendApi(): Promise<boolean> {
+  if (backendApiStatus === 'available') return true;
+  if (backendApiStatus === 'unavailable') return false;
+  if (typeof fetch === 'undefined') {
+    backendApiStatus = 'unavailable';
+    return false;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
+  if (probePromise) return probePromise;
+
+  probePromise = (async () => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer =
+      controller !== null ? window.setTimeout(() => controller.abort(), 2500) : null;
+    try {
+      const res = await fetch('/api/state/snapshot', {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+        signal: controller?.signal,
+      });
+      if (timer !== null) window.clearTimeout(timer);
+      const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        backendApiStatus = 'unavailable';
+        return false;
+      }
+      backendApiStatus = 'available';
+      return true;
+    } catch {
+      if (timer !== null) window.clearTimeout(timer);
+      backendApiStatus = 'unavailable';
+      return false;
+    } finally {
+      probePromise = null;
+    }
+  })();
+
+  return probePromise;
+}
+
 export async function emitSocketRpc<TResponse = Record<string, unknown>>(
   event: string,
   payload: unknown = {},
@@ -104,8 +166,15 @@ export async function resilientApiRequest<
     timeoutMs = 10_000,
   } = options;
 
+  if (backendApiStatus === 'unavailable' && !getActiveSyncSocket()?.connected) {
+    return {
+      ok: false,
+      error: 'Servidor REST indisponível no modo estático/local.',
+    } as TResponse;
+  }
+
   // 1. Tenta HTTP fetch com tratamento seguro de resposta e timeout
-  if (typeof fetch !== 'undefined') {
+  if (typeof fetch !== 'undefined' && backendApiStatus !== 'unavailable') {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer =
       controller !== null
@@ -127,6 +196,11 @@ export async function resilientApiRequest<
       });
       if (timer !== null) window.clearTimeout(timer);
 
+      const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+      if (res.status === 405 || res.status === 404 || contentType.includes('text/html')) {
+        backendApiStatus = 'unavailable';
+      }
+
       const { parsed } = await parseSafeJsonResponse<TResponse>(res);
       if (parsed && typeof parsed === 'object') {
         if (res.ok || parsed.ok === false) {
@@ -134,11 +208,11 @@ export async function resilientApiRequest<
         }
       }
 
-      if (res.ok && !parsed) {
+      if (res.ok && !parsed && !contentType.includes('text/html')) {
         return { ok: true } as TResponse;
       }
 
-      // Se a rota HTTP retornou HTML / 502 / 504 de proxy, tenta Socket.io RPC antes de falhar
+      // Se a rota HTTP retornou HTML / 405 / 502 / 504 de proxy, tenta Socket.io RPC antes de falhar
       if (socketEvent) {
         const sockRes = await emitSocketRpc<TResponse>(
           socketEvent,

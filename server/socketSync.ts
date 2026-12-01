@@ -429,6 +429,10 @@ export function attachSocketSyncServer(httpServer: HttpServer): SocketIOServer {
           text?: string;
           senderName?: string;
           senderRole?: SupportChatMessage['senderRole'];
+          senderAccountId?: string;
+          senderUsername?: string;
+          senderStaffTier?: SupportChatMessage['senderStaffTier'];
+          senderAvatarUrl?: string;
           actorId?: string;
         },
         cb?: (res: unknown) => void,
@@ -438,32 +442,60 @@ export function attachSocketSyncServer(httpServer: HttpServer): SocketIOServer {
           cb?.({ ok: false, error: 'Ticket não encontrado.' });
           return;
         }
-        const text = (body?.text || '').trim().slice(0, 800);
+        let text = (body?.text || '').trim().slice(0, 1400);
         if (!text) {
           cb?.({ ok: false, error: 'Escreva uma mensagem antes de enviar.' });
           return;
         }
+        const lookupId = body?.senderAccountId || body?.actorId;
+        const staffAccount = lookupId ? serverDb.findAccountById(lookupId) : undefined;
+        const staffProgress = staffAccount
+          ? serverDb.getPlayerProgressByAccountId(staffAccount.id)
+          : undefined;
         const staffRole = body?.actorId
           ? resolveActorRoleFromServer(body.actorId, body.senderRole)
-          : null;
-        const isStaffReply = staffRole === 'cm' || staffRole === 'admin';
+          : staffAccount
+            ? resolveActorRoleFromServer(staffAccount.id, body.senderRole)
+            : null;
+        const isStaffReply =
+          staffRole === 'cm' || staffRole === 'admin' || staffRole === 'moderator';
         const resolvedSenderRole: SupportChatMessage['senderRole'] = isStaffReply
           ? staffRole === 'admin'
             ? 'admin'
-            : 'cm'
+            : staffRole === 'moderator'
+              ? 'moderator'
+              : 'cm'
           : 'player';
         const senderName = (
           body?.senderName ||
+          staffAccount?.displayName ||
           (isStaffReply ? 'Community Manager' : existing.requesterUsername)
         )
           .trim()
           .slice(0, 48);
+
+        if (
+          isStaffReply &&
+          (staffAccount?.isBot || lookupId?.startsWith('acc_hired_bot_')) &&
+          !text.toLowerCase().includes('atenciosamente community manager do nocturne vale')
+        ) {
+          text = `${text}\n\n${senderName}\nAtenciosamente Community Manager do Nocturne Vale`;
+        }
+
         const now = Date.now();
         const nextMessage: SupportChatMessage = {
           id: `tmsg_${now}_${Math.random().toString(36).slice(2, 5)}`,
           senderRole: resolvedSenderRole,
           sender: isStaffReply ? 'staff' : 'user',
           senderName,
+          senderAccountId: staffAccount?.id ?? body?.senderAccountId,
+          senderUsername: body?.senderUsername ?? staffAccount?.username,
+          senderStaffTier: body?.senderStaffTier ?? staffAccount?.staffRoleTier,
+          senderAvatarUrl:
+            body?.senderAvatarUrl ??
+            staffAccount?.profilePic ??
+            staffProgress?.profilePic ??
+            staffProgress?.customAvatarUrl,
           text,
           createdAt: now,
         };

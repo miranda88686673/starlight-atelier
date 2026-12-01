@@ -4,6 +4,7 @@
  */
 
 import type { CoreStaffRole, StaffAuditLogEntry } from '../schemas/dbSchema';
+import { isBackendApiAvailable } from '../../utils/apiClient';
 
 type AuditEmitter = (entry: StaffAuditLogEntry) => void;
 
@@ -86,8 +87,8 @@ export async function logStaffAction(
     }
   }
 
-  // Persiste na rota protegida do servidor
-  if (typeof fetch !== 'undefined') {
+  // Persiste na rota protegida do servidor apenas se o backend Express estiver ativo
+  if (typeof fetch !== 'undefined' && isBackendApiAvailable()) {
     try {
       await fetch('/api/staff/audit-logs', {
         method: 'POST',

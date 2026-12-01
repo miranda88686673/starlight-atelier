@@ -77,7 +77,11 @@ import {
   WORLD_KEY,
 } from '../../utils/storage';
 import { AI_LOGS_KEY } from '../../utils/aiBots';
-import { resilientApiRequest } from '../../utils/apiClient';
+import {
+  isBackendApiAvailable,
+  probeBackendApi,
+  resilientApiRequest,
+} from '../../utils/apiClient';
 import type { SharedRoomsSnapshot } from '../../utils/realtime';
 
 const AWAY_THRESHOLD_MS = 3 * 60 * 1000; // 3 minutos
@@ -334,23 +338,31 @@ export const GlobalStateProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, []);
 
-  // Conexão persistente Socket.io + hidratação inicial do banco centralizado
+  // Conexão persistente Socket.io + hidratação inicial do banco centralizado (apenas se houver backend Express ativo)
   useEffect(() => {
-    const socket = io({
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionDelay: 1000,
-    });
-    socketRef.current = socket;
-    setActiveSyncSocket(socket);
+    let cancelled = false;
 
-    registerAuditSocketEmitter((entry) => {
-      if (socket.connected) {
-        socket.emit('audit:staff_action', entry);
+    const connectRealtimeBackend = async () => {
+      const hasBackend = await probeBackendApi();
+      if (cancelled || !hasBackend) {
+        return;
       }
-    });
 
-    socket.on('connect', () => {
+      const socket = io({
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+        reconnectionDelay: 1000,
+      });
+      socketRef.current = socket;
+      setActiveSyncSocket(socket);
+
+      registerAuditSocketEmitter((entry) => {
+        if (socket.connected) {
+          socket.emit('audit:staff_action', entry);
+        }
+      });
+
+      socket.on('connect', () => {
       setIsSocketConnected(true);
       socket.emit('state:request_init');
       emitCurrentHeartbeat(true);
@@ -672,12 +684,18 @@ export const GlobalStateProvider: React.FC<{ children: React.ReactNode }> = ({
       setSupportModMessages(payload.messages);
       notifySupportModMessages(payload.messages);
     });
+    };
+
+    void connectRealtimeBackend();
 
     return () => {
+      cancelled = true;
       registerAuditSocketEmitter(null);
       setActiveSyncSocket(null);
-      socket.disconnect();
-      socketRef.current = null;
+      if (socketRef.current) {
+        socketRef.current.disconnect();
+        socketRef.current = null;
+      }
     };
   }, [emitCurrentHeartbeat]);
 
@@ -704,7 +722,11 @@ export const GlobalStateProvider: React.FC<{ children: React.ReactNode }> = ({
     const handleBeforeUnload = () => {
       const sock = socketRef.current;
       const user = activeUserRef.current;
-      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      if (
+        isBackendApiAvailable() &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.sendBeacon === 'function'
+      ) {
         try {
           const flushPatch = readLocalSeedSnapshot();
           if (user) {
@@ -733,7 +755,7 @@ export const GlobalStateProvider: React.FC<{ children: React.ReactNode }> = ({
           // Silencioso
         }
       }
-      if (user) {
+      if (user && isBackendApiAvailable()) {
         try {
           if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
             navigator.sendBeacon(

@@ -819,6 +819,8 @@ export interface UserAccount {
   botWelcomeMessage?: string;
   /** Prompt persona do bot para conexão com IA */
   botAiPrompt?: string;
+  /** Permite ao bot contratado responder automaticamente tickets abertos quando habilitado pelo Admin */
+  botAutoReplyTickets?: boolean;
   isPrimaryOwner?: boolean;
   createdAt: string;
   /** Foto de perfil isolada por UID exclusivo no banco de dados */
@@ -1197,6 +1199,7 @@ export interface RoomDef {
 /** Estado sincronizado de um avatar conectado em uma sala */
 export interface RoomAvatarPresence {
   clientId: string;
+  accountId?: string;
   username: string;
   role: UserRole;
   staffRoleTier?: StaffRoleTier;
@@ -1212,6 +1215,8 @@ export interface RoomAvatarPresence {
   x: number;
   /** Coordenada vertical em percentual da altura do palco (walkMinY..walkMaxY) */
   y: number;
+  /** Rotação 3D no eixo Y em radianos para sincronização precisa entre jogadores */
+  rotY?: number;
   facing: 'left' | 'right';
   isSeated?: boolean;
   /** Modo atual de movimentação/ação ultra sincronizado em tempo real */
@@ -1297,6 +1302,9 @@ export interface NewsPost {
   authorRoleTier: StaffRoleTier;
   createdAt: number;
   featuredItemIds?: string[];
+  featuredItemKind?: 'clothing' | 'furniture';
+  featuredItemTierBadge?: 'VIP' | 'LENDÁRIO' | 'VIP · LENDÁRIO';
+  featuredItemName?: string;
 }
 
 export type EventTrophyVisualVariant =
@@ -1366,6 +1374,10 @@ export interface SupportChatMessage {
   senderRole: 'player' | 'cm' | 'admin' | 'moderator';
   sender?: 'user' | 'staff' | 'moderator';
   senderName: string;
+  senderAccountId?: string;
+  senderUsername?: string;
+  senderStaffTier?: StaffRoleTier;
+  senderAvatarUrl?: string;
   text: string;
   createdAt: number;
 }

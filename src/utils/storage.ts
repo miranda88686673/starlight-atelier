@@ -30,6 +30,7 @@ import {
   AccessoryBodySlot,
   AvatarDisplayMode,
   AvatarGender,
+  BotAiSpecialty,
   ClothingCategory,
   ClothingItem,
   EquippedOutfit,
@@ -174,7 +175,7 @@ export const DEFAULT_STAFF_ROLE_TITLES: Record<StaffRoleTier, string> = {
   admin: 'Administrador Geral',
   staff: 'Staff Oficial',
   moderation: 'Moderação de Salas',
-  support: 'Suporte ao Jogador',
+  support: 'Suporte',
   reception: 'Recepção do Lobby',
   mod_br: 'Moderador (BR)',
   mod_es: 'Moderador (ES)',
@@ -954,17 +955,27 @@ const LEGACY_ROLE_TITLES = new Set([
   'Gerente da Comunidade (BR) — Servidor Brasileiro',
   'Gerente da Comunidade (ES) — Servidor Espanhol',
   'Gerente da Comunidade (EN) — Servidor em Inglês',
+  'Suporte ao Jogador',
 ]);
+
+export function isHiredBotAccountId(id?: string): boolean {
+  return Boolean(id && id.startsWith('acc_hired_bot_'));
+}
 
 function isBotOrLegacySeedId(id?: string): boolean {
   if (!id) return false;
   if (id === 'bot_designer_global') return true;
   if (id.startsWith('acc_bot_')) return true;
-  if (id.startsWith('acc_staff_') && !id.startsWith('acc_staff_human_')) return true;
+  if (
+    id.startsWith('acc_staff_') &&
+    !id.startsWith('acc_staff_human_')
+  ) {
+    return true;
+  }
   return false;
 }
 
-/** Carrega todas as contas reais cadastradas no localStorage (expurga bots e seeds) */
+/** Carrega todas as contas reais cadastradas + bots contratados exclusivamente pelo Admin */
 export function loadAccounts(): UserAccount[] {
   const seeded = createSeededAccounts();
   const removedIds = getRemovedStaffIds();
@@ -983,6 +994,10 @@ export function loadAccounts(): UserAccount[] {
 
     let changed = false;
     const filteredRaw = parsed.filter((rawAcc) => {
+      const hiredBot = isHiredBotAccountId(rawAcc.id);
+      if (hiredBot) {
+        return !removedIds.includes(rawAcc.id!);
+      }
       if (rawAcc.isBot || isBotOrLegacySeedId(rawAcc.id)) {
         changed = true;
         return false;
@@ -1054,6 +1069,8 @@ export function loadAccounts(): UserAccount[] {
         changed = true;
       }
 
+      const hiredBot = isHiredBotAccountId(rawAcc.id);
+
       return {
         id: rawAcc.id ?? `acc_${Date.now()}`,
         username: unifiedBase,
@@ -1068,7 +1085,15 @@ export function loadAccounts(): UserAccount[] {
         staffRoleTitle,
         serverRegion,
         isVip,
-        isBot: false,
+        isBot: hiredBot,
+        botRole: hiredBot ? rawAcc.botRole : undefined,
+        botStatusDescription: hiredBot ? rawAcc.botStatusDescription : undefined,
+        botAiSpecialty: hiredBot ? rawAcc.botAiSpecialty : undefined,
+        botActive: hiredBot ? rawAcc.botActive !== false : undefined,
+        botRoamRooms: hiredBot ? rawAcc.botRoamRooms !== false : undefined,
+        botWelcomeMessage: hiredBot ? rawAcc.botWelcomeMessage : undefined,
+        botAiPrompt: hiredBot ? rawAcc.botAiPrompt : undefined,
+        botAutoReplyTickets: hiredBot ? Boolean(rawAcc.botAutoReplyTickets) : undefined,
         isPrimaryOwner,
         createdAt: resolvedCreatedAt,
       };
@@ -1574,7 +1599,7 @@ export function updateAccountIdentity(
 }
 
 /**
- * Cria um novo membro humano da Staff manualmente (exclusivo do Administrador).
+ * Cria um novo membro da Staff ou contrata um BOT de IA (exclusivo do Administrador).
  */
 export function createStaffAccount(input: {
   displayName: string;
@@ -1587,8 +1612,17 @@ export function createStaffAccount(input: {
   skinTone: SkinToneId;
   equipped: EquippedOutfit;
   customAvatarUrl?: string;
+  profilePic?: string;
   avatarDisplayMode: AvatarDisplayMode;
   isVip?: boolean;
+  isBot?: boolean;
+  botAiSpecialty?: BotAiSpecialty;
+  botActive?: boolean;
+  botRoamRooms?: boolean;
+  botAiPrompt?: string;
+  botWelcomeMessage?: string;
+  botStatusDescription?: string;
+  botAutoReplyTickets?: boolean;
 }):
   | { ok: true; account: UserAccount; world: WorldModerationState }
   | { ok: false; error: string } {
@@ -1615,10 +1649,19 @@ export function createStaffAccount(input: {
     };
   }
 
+  const isHiredBot = Boolean(input.isBot);
+  const isCmBot = isHiredBot && input.staffRoleTier.startsWith('cm_');
   const serverRegion = STAFF_ROLE_SERVER_MAP[input.staffRoleTier];
   const emailSlug = normalizeUsername(unifiedName).replace(/[^a-z0-9_]/g, '') || 'staff';
+  const resolvedPhoto =
+    input.profilePic ||
+    (input.avatarDisplayMode === 'photo' ? input.customAvatarUrl : undefined);
+  const resolvedAvatarUrl = input.customAvatarUrl || input.profilePic;
+
   const newAccount: UserAccount = {
-    id: `acc_staff_human_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    id: isHiredBot
+      ? `acc_hired_bot_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`
+      : `acc_staff_human_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     username: unifiedName,
     displayName: unifiedName,
     email: `${emailSlug}_${Date.now()}@starlightatelier.com`,
@@ -1632,14 +1675,35 @@ export function createStaffAccount(input: {
     isVip:
       input.isVip ??
       (input.staffRoleTier === 'admin' || input.staffRoleTier === 'designer_global'),
-    isBot: false,
+    isBot: isHiredBot,
+    profilePic: resolvedPhoto,
+    botAiSpecialty: isHiredBot
+      ? input.botAiSpecialty ??
+        (input.staffRoleTier === 'designer_global'
+          ? 'designer'
+          : input.staffRoleTier.startsWith('mod_') || input.staffRoleTier === 'moderation'
+            ? 'moderation'
+            : 'hybrid')
+      : undefined,
+    botActive: isHiredBot ? input.botActive !== false : undefined,
+    botRoamRooms: isHiredBot ? (isCmBot ? false : input.botRoamRooms !== false) : undefined,
+    botAiPrompt: isHiredBot ? input.botAiPrompt?.trim() || undefined : undefined,
+    botWelcomeMessage: isHiredBot ? input.botWelcomeMessage?.trim() || undefined : undefined,
+    botStatusDescription: isHiredBot
+      ? input.botStatusDescription?.trim() || input.bio.trim()
+      : undefined,
+    botAutoReplyTickets: isHiredBot
+      ? isCmBot
+        ? input.botAutoReplyTickets !== false
+        : Boolean(input.botAutoReplyTickets)
+      : undefined,
     createdAt: new Date().toLocaleDateString('pt-BR'),
   };
 
   saveAccounts([...accounts, newAccount]);
 
   const baseProgress = createDefaultPlayerState(input.avatarGender, newAccount.id);
-  const equippedIds = Object.values(input.equipped).filter((v): v is string => Boolean(v));
+  const equippedIds = Object.values(input.equipped).filter((v): v is string => typeof v === 'string' && Boolean(v));
   const countryByServer = serverRegion === 'ES' ? 'ES' : serverRegion === 'EN' ? 'US' : 'BR';
   const countryMeta = getCountryMeta(countryByServer);
 
@@ -1652,9 +1716,10 @@ export function createStaffAccount(input: {
     equipped: { ...input.equipped },
     skinTone: input.skinTone,
     avatarGender: input.avatarGender,
-    customAvatarUrl: input.customAvatarUrl,
+    profilePic: resolvedPhoto,
+    customAvatarUrl: resolvedAvatarUrl,
     avatarDisplayMode:
-      input.avatarDisplayMode === 'photo' && input.customAvatarUrl ? 'photo' : 'medoll',
+      input.avatarDisplayMode === 'photo' && resolvedAvatarUrl ? 'photo' : 'medoll',
     bio: input.bio.trim() || 'Integrante oficial da equipe Nocturne Vale Club.',
     presenceStatus: input.presenceStatus,
     countryCode: countryMeta.code,
@@ -1691,7 +1756,7 @@ export function createStaffAccount(input: {
 }
 
 /**
- * Permite ao Administrador editar livremente qualquer perfil de membro da Staff.
+ * Permite ao Administrador editar livremente qualquer perfil de membro da Staff ou Bot contratado.
  */
 export function updateStaffProfileByAdmin(
   accountId: string,
@@ -1706,8 +1771,16 @@ export function updateStaffProfileByAdmin(
     skinTone: SkinToneId;
     equipped: EquippedOutfit;
     customAvatarUrl?: string;
+    profilePic?: string;
     avatarDisplayMode: AvatarDisplayMode;
     isVip?: boolean;
+    botAiSpecialty?: BotAiSpecialty;
+    botActive?: boolean;
+    botRoamRooms?: boolean;
+    botAiPrompt?: string;
+    botWelcomeMessage?: string;
+    botStatusDescription?: string;
+    botAutoReplyTickets?: boolean;
   },
 ):
   | { ok: true; account: UserAccount; progress: PlayerProgressState; world: WorldModerationState }
@@ -1728,11 +1801,22 @@ export function updateStaffProfileByAdmin(
   }
 
   const isOwner = Boolean(target.isPrimaryOwner) || target.id === 'acc_admin_owner';
+  const isBotAccount = Boolean(target.isBot) || isHiredBotAccountId(target.id);
   const nextTier: StaffRoleTier = isOwner ? 'admin' : input.staffRoleTier;
   const nextServer = isOwner ? undefined : STAFF_ROLE_SERVER_MAP[nextTier];
   const nextTitle =
     input.staffRoleTitle?.trim() || DEFAULT_STAFF_ROLE_TITLES[nextTier];
 
+  const resolvedAvatarUrl =
+    input.avatarDisplayMode === 'photo'
+      ? input.customAvatarUrl || input.profilePic || target.profilePic
+      : input.customAvatarUrl;
+  const resolvedProfilePic =
+    input.avatarDisplayMode === 'photo'
+      ? input.profilePic || input.customAvatarUrl || target.profilePic
+      : undefined;
+
+  const isCmBot = isBotAccount && nextTier.startsWith('cm_');
   const updatedAccount: UserAccount = {
     ...target,
     avatarGender: input.avatarGender,
@@ -1740,7 +1824,25 @@ export function updateStaffProfileByAdmin(
     staffRoleTier: nextTier,
     staffRoleTitle: nextTitle,
     serverRegion: nextServer,
-    isBot: false,
+    isBot: isBotAccount,
+    profilePic: resolvedProfilePic,
+    botAiSpecialty: isBotAccount
+      ? input.botAiSpecialty ?? target.botAiSpecialty ?? 'hybrid'
+      : undefined,
+    botActive: isBotAccount ? input.botActive !== false : undefined,
+    botRoamRooms: isBotAccount ? (isCmBot ? false : input.botRoamRooms !== false) : undefined,
+    botAiPrompt: isBotAccount ? input.botAiPrompt?.trim() || undefined : undefined,
+    botWelcomeMessage: isBotAccount
+      ? input.botWelcomeMessage?.trim() || undefined
+      : undefined,
+    botStatusDescription: isBotAccount
+      ? input.botStatusDescription?.trim() || input.bio.trim()
+      : undefined,
+    botAutoReplyTickets: isBotAccount
+      ? isCmBot
+        ? input.botAutoReplyTickets !== false
+        : Boolean(input.botAutoReplyTickets)
+      : undefined,
     isVip:
       input.isVip ??
       (isOwner || nextTier === 'designer_global' ? true : target.isVip),
@@ -1749,7 +1851,7 @@ export function updateStaffProfileByAdmin(
   saveAccounts(accounts.map((a) => (a.id === accountId ? updatedAccount : a)));
 
   const currentProgress = loadPlayerProgress(accountId, input.avatarGender);
-  const equippedIds = Object.values(input.equipped).filter((v): v is string => Boolean(v));
+  const equippedIds = Object.values(input.equipped).filter((v): v is string => typeof v === 'string' && Boolean(v));
   const updatedProgress: PlayerProgressState = {
     ...currentProgress,
     bio: input.bio.trim(),
@@ -1758,11 +1860,21 @@ export function updateStaffProfileByAdmin(
     skinTone: input.skinTone,
     equipped: { ...input.equipped },
     ownedItemIds: Array.from(new Set([...currentProgress.ownedItemIds, ...equippedIds])),
-    customAvatarUrl: input.customAvatarUrl,
+    profilePic: resolvedProfilePic,
+    customAvatarUrl: resolvedAvatarUrl,
     avatarDisplayMode:
-      input.avatarDisplayMode === 'photo' && input.customAvatarUrl ? 'photo' : 'medoll',
+      input.avatarDisplayMode === 'photo' && resolvedAvatarUrl ? 'photo' : 'medoll',
   };
   savePlayerProgress(accountId, updatedProgress);
+
+  if (
+    isBotAccount &&
+    (updatedAccount.botActive === false ||
+      updatedAccount.botRoamRooms === false ||
+      updatedProgress.presenceStatus === 'offline')
+  ) {
+    removeBotPresenceFromRoomsStorage(accountId);
+  }
 
   const freshWorld = loadWorldState();
   const nextWorld: WorldModerationState = {
@@ -1823,6 +1935,10 @@ export function toggleBotRoamRooms(accountId: string): UserAccount | null {
   let updated: UserAccount | null = null;
   const nextAccounts = accounts.map((acc) => {
     if (acc.id !== accountId || !acc.isBot) return acc;
+    if (acc.staffRoleTier?.startsWith('cm_')) {
+      updated = { ...acc, botRoamRooms: false };
+      return updated;
+    }
     const nextRoam = acc.botRoamRooms === false;
     updated = { ...acc, botRoamRooms: nextRoam };
     return updated;
@@ -1952,10 +2068,15 @@ export function removeStaffMember(
     return { removed: false, world: currentWorld };
   }
 
-  const isBotOrSeed = Boolean(target.isBot) || target.id.startsWith('acc_staff_') || target.id.startsWith('acc_bot_');
+  const isBotOrSeed =
+    Boolean(target.isBot) ||
+    isHiredBotAccountId(target.id) ||
+    target.id.startsWith('acc_staff_') ||
+    target.id.startsWith('acc_bot_');
 
   if (isBotOrSeed) {
     addRemovedStaffId(target.id);
+    removeBotPresenceFromRoomsStorage(target.id);
     saveAccounts(accounts.filter((a) => a.id !== target.id));
     try {
       window.localStorage.removeItem(`${PLAYER_PREFIX}${target.id}`);

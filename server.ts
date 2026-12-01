@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type {
   StaffAuditLogEntry,
   StateSyncPatchPayload,
@@ -701,9 +701,13 @@ async function startServer() {
           text?: string;
           senderName?: string;
           senderRole?: SupportChatMessage['senderRole'];
+          senderAccountId?: string;
+          senderUsername?: string;
+          senderStaffTier?: SupportChatMessage['senderStaffTier'];
+          senderAvatarUrl?: string;
           actorId?: string;
         };
-        const text = (body.text || '').trim().slice(0, 800);
+        let text = (body.text || '').trim().slice(0, 4000);
         if (!text) {
           res.status(400).json({ ok: false, error: 'Escreva uma mensagem antes de enviar.' });
           return;
@@ -711,26 +715,51 @@ async function startServer() {
 
         const actorId =
           body.actorId || (req.headers['x-actor-id'] as string | undefined);
+        const lookupAccountId = body.senderAccountId || actorId;
+        const responderAccount = lookupAccountId
+          ? serverDb.findAccountById(lookupAccountId)
+          : undefined;
+        const responderProgress = responderAccount
+          ? serverDb.getPlayerProgressByAccountId(responderAccount.id)
+          : undefined;
+
         const claimedRole =
           (req.headers['x-staff-role'] as string | undefined) || body.senderRole;
         const actorEmail = req.headers['x-actor-email'] as string | undefined;
         const staffRole = actorId
           ? resolveActorRoleFromServer(actorId, claimedRole, actorEmail)
-          : null;
+          : responderAccount
+            ? resolveActorRoleFromServer(responderAccount.id, claimedRole, actorEmail)
+            : null;
 
-        const isStaffReply = staffRole === 'cm' || staffRole === 'admin';
+        const isStaffReply =
+          staffRole === 'cm' || staffRole === 'admin' || staffRole === 'moderator';
         const resolvedSenderRole: SupportChatMessage['senderRole'] = isStaffReply
           ? staffRole === 'admin'
             ? 'admin'
-            : 'cm'
+            : staffRole === 'moderator'
+              ? 'moderator'
+              : 'cm'
           : 'player';
 
         const senderName = (
           body.senderName ||
+          responderAccount?.displayName ||
           (isStaffReply ? 'Community Manager' : existing.requesterUsername)
         )
           .trim()
           .slice(0, 48);
+
+        const isBotResponder =
+          Boolean(responderAccount?.isBot) ||
+          Boolean(lookupAccountId?.startsWith('acc_hired_bot_'));
+        if (
+          isStaffReply &&
+          isBotResponder &&
+          !text.toLowerCase().includes('atenciosamente community manager do nocturne vale')
+        ) {
+          text = `${text}\n\n${senderName}\nAtenciosamente Community Manager do Nocturne Vale`;
+        }
 
         const now = Date.now();
         const nextMessage: SupportChatMessage = {
@@ -738,6 +767,14 @@ async function startServer() {
           senderRole: resolvedSenderRole,
           sender: isStaffReply ? 'staff' : 'user',
           senderName,
+          senderAccountId: responderAccount?.id ?? body.senderAccountId,
+          senderUsername: body.senderUsername ?? responderAccount?.username,
+          senderStaffTier: body.senderStaffTier ?? responderAccount?.staffRoleTier,
+          senderAvatarUrl:
+            body.senderAvatarUrl ??
+            responderAccount?.profilePic ??
+            responderProgress?.profilePic ??
+            responderProgress?.customAvatarUrl,
           text,
           createdAt: now,
         };
@@ -764,7 +801,7 @@ async function startServer() {
             timestamp: now,
             actor_id: actorId || 'system_cm',
             actor_username: senderName,
-            role: staffRole === 'admin' ? 'admin' : 'cm',
+            role: staffRole === 'admin' ? 'admin' : staffRole === 'moderator' ? 'moderator' : 'cm',
             action_type: 'TICKET_REPLY',
             target_id: existing.requesterUsername,
             details: `Resposta registrada no Ticket ${existing.id}.`,
@@ -793,20 +830,49 @@ async function startServer() {
             status?: SupportTicket['status'];
             cmUsername?: string;
             moderatorUsername?: string;
+            senderAccountId?: string;
+            senderUsername?: string;
+            senderStaffTier?: SupportChatMessage['senderStaffTier'];
+            senderAvatarUrl?: string;
           };
           const now = Date.now();
+          const responderId = body.senderAccountId || staffCtx?.actorId;
+          const responderAccount = responderId
+            ? serverDb.findAccountById(responderId)
+            : undefined;
+          const responderProgress = responderAccount
+            ? serverDb.getPlayerProgressByAccountId(responderAccount.id)
+            : undefined;
           const cmName =
-            body.cmUsername || body.moderatorUsername || 'Community Manager';
+            body.cmUsername ||
+            body.moderatorUsername ||
+            responderAccount?.displayName ||
+            'Community Manager';
           const senderRole: SupportChatMessage['senderRole'] =
             staffCtx?.role === 'admin' ? 'admin' : 'cm';
           const nextMessages = [...existing.messages];
           if (body.replyText && body.replyText.trim()) {
+            let replyText = body.replyText.trim().slice(0, 1400);
+            if (
+              (responderAccount?.isBot || responderId?.startsWith('acc_hired_bot_')) &&
+              !replyText.toLowerCase().includes('atenciosamente community manager do nocturne vale')
+            ) {
+              replyText = `${replyText}\n\n${cmName}\nAtenciosamente Community Manager do Nocturne Vale`;
+            }
             nextMessages.push({
               id: `tmsg_${now}_${Math.random().toString(36).slice(2, 5)}`,
               senderRole,
               sender: 'staff',
               senderName: cmName,
-              text: body.replyText.trim().slice(0, 800),
+              senderAccountId: responderAccount?.id ?? body.senderAccountId,
+              senderUsername: body.senderUsername ?? responderAccount?.username,
+              senderStaffTier: body.senderStaffTier ?? responderAccount?.staffRoleTier,
+              senderAvatarUrl:
+                body.senderAvatarUrl ??
+                responderAccount?.profilePic ??
+                responderProgress?.profilePic ??
+                responderProgress?.customAvatarUrl,
+              text: replyText,
               createdAt: now,
             });
           }
@@ -1817,6 +1883,379 @@ async function startServer() {
       res.status(500).json({
         ok: false,
         error: `Não foi possível analisar a foto com a Visão IA: ${errMsg}`,
+      });
+    }
+  });
+
+  // ── MOTOR DE INTELIGÊNCIA ARTIFICIAL GEMINI PARA BOTS CONTRATADOS DA STAFF ──
+  app.post('/api/ai/bot-execute-task', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as {
+        actorId?: string;
+        adminEmail?: string;
+        role?: string;
+        taskType?:
+          | 'ticket_reply'
+          | 'moderate_room'
+          | 'assist_support'
+          | 'reception_welcome'
+          | 'staff_coordination'
+          | 'designer_concept';
+        botProfile?: {
+          id?: string;
+          displayName?: string;
+          username?: string;
+          staffRoleTier?: string;
+          staffRoleTitle?: string;
+          serverRegion?: string;
+          botAiSpecialty?: string;
+          botAiPrompt?: string;
+          bio?: string;
+        };
+        context?: {
+          customInstruction?: string;
+          roomName?: string;
+          recentMessages?: Array<{ senderUsername: string; text: string }>;
+          reports?: Array<{ target: string; reason: string; reporter: string }>;
+          ticket?: {
+            id: string;
+            subject: string;
+            category?: string;
+            serverRegion?: string;
+            requesterUsername: string;
+            messages: Array<{ senderName: string; senderRole: string; text: string }>;
+          };
+        };
+      };
+
+      const callerEmail = (
+        body.adminEmail ||
+        (req.headers['x-actor-email'] as string | undefined) ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
+      const actorId =
+        body.actorId || (req.headers['x-actor-id'] as string | undefined);
+      const claimedRole =
+        body.role || (req.headers['x-staff-role'] as string | undefined);
+      const verifiedRole = resolveActorRoleFromServer(
+        actorId,
+        claimedRole,
+        callerEmail,
+      );
+
+      // Para ticket aberto pelo jogador (auto-ticket quando bot contratado tem botAutoReplyTickets ativo)
+      // OU chamada administrativa/CM/Staff
+      const isTicketAutoTrigger =
+        body.taskType === 'ticket_reply' &&
+        Boolean(body.botProfile?.id?.startsWith('acc_hired_bot_'));
+
+      if (
+        !isTicketAutoTrigger &&
+        callerEmail !== ADMIN_OWNER_EMAIL &&
+        verifiedRole !== 'admin' &&
+        verifiedRole !== 'cm' &&
+        verifiedRole !== 'moderator'
+      ) {
+        res.status(403).json({
+          ok: false,
+          error: 'Acesso restrito à equipe autorizada.',
+        });
+        return;
+      }
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        res.status(503).json({
+          ok: false,
+          error:
+            'Chave de API do Gemini indisponível no servidor. Verifique Settings > Secrets.',
+        });
+        return;
+      }
+
+      const botName = (
+        body.botProfile?.displayName ||
+        body.botProfile?.username ||
+        'Atendimento Nocturne Vale'
+      ).trim();
+      const botTier = body.botProfile?.staffRoleTier || 'staff';
+      const botTitle = body.botProfile?.staffRoleTitle || 'Membro Oficial da Staff';
+      const botRegion = body.botProfile?.serverRegion || 'BR';
+      const customPersona = body.botProfile?.botAiPrompt?.trim() || '';
+      const taskType = body.taskType || 'staff_coordination';
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const roleCapabilitiesGuide: Record<string, string> = {
+        admin:
+          'Autoridade máxima do clube: resolve impasses estratégicos, orienta equipe e jogadores com postura executiva.',
+        staff:
+          'Staff Oficial multifuncional: coordena eventos, acolhe membros, tira dúvidas gerais, media conflitos e auxilia em qualquer sala ou ticket.',
+        moderation:
+          'Moderação de Salas: analisa conversas e denúncias (/report), identifica ofensas/golpes/assédio, recomenda advertência, mute ou banimento justo e envia avisos de convivência firmes e educados.',
+        mod_br:
+          'Moderador do Servidor Brasileiro: fiscaliza o chat em português, trata denúncias e mantém respeito nas salas.',
+        mod_es:
+          'Moderador do Servidor Espanhol: fiscaliza o chat em espanhol, trata denúncias e mantém respeito nas salas.',
+        mod_en:
+          'Moderador do Servidor Inglês: fiscaliza o chat em inglês, trata denúncias e mantém respeito nas salas.',
+        support:
+          'Suporte: especialista em ajudar novatos e veteranos com roupas 3D, Starplaza, Suíte, PIX/VIP/AM, bugs visuais e dúvidas de conta com paciência e clareza.',
+        reception:
+          'Recepção do Lobby: anfitrião caloroso e elegante do Nocturne Vale Club, recebe novos jogadores, apresenta as salas (Lounge Party, Ilhas, Estúdio 3D, Starplaza) e cria clima acolhedor.',
+        cm_br:
+          'Community Manager (BR): atende tickets oficiais, organiza eventos comunitários, redige notícias/comunicados e resolve dúvidas de pedidos VIP/AM.',
+        cm_es:
+          'Community Manager (ES): atiende tickets oficiales, organiza eventos comunitarios y redacta comunicados en español.',
+        cm_en:
+          'Community Manager (EN): handles official tickets, community events and announcements in English.',
+        designer_global:
+          'Designer Global: diretora criativa de moda 3D e decoração, analisa tendências (Y2K, luxo gótico, streetwear, alta-costura) e propõe novos itens e combinações.',
+      };
+
+      const roleDescription =
+        roleCapabilitiesGuide[botTier] ||
+        'Integrante oficial da Staff do Nocturne Vale Club com domínio completo do jogo.';
+
+      const contextLines: string[] = [];
+      if (body.context?.roomName) {
+        contextLines.push(`Sala atual: ${body.context.roomName}`);
+      }
+      if (body.context?.recentMessages?.length) {
+        contextLines.push(
+          'Mensagens recentes do chat:\n' +
+            body.context.recentMessages
+              .slice(-15)
+              .map((m) => `- ${m.senderUsername}: ${m.text}`)
+              .join('\n'),
+        );
+      }
+      if (body.context?.reports?.length) {
+        contextLines.push(
+          'Denúncias abertas (/report):\n' +
+            body.context.reports
+              .slice(0, 10)
+              .map((r) => `- Alvo: ${r.target} | Motivo: ${r.reason} (por ${r.reporter})`)
+              .join('\n'),
+        );
+      }
+      if (body.context?.ticket) {
+        const t = body.context.ticket;
+        contextLines.push(
+          `Ticket #${t.id} | Assunto: ${t.subject} | Categoria: ${t.category || 'geral'} | Jogador: ${t.requesterUsername} | Servidor: ${t.serverRegion || botRegion}\nHistórico:\n` +
+            t.messages
+              .slice(-10)
+              .map((m) => `[${m.senderRole}] ${m.senderName}: ${m.text}`)
+              .join('\n'),
+        );
+      }
+      if (body.context?.customInstruction?.trim()) {
+        contextLines.push(
+          `Ordem/tarefa específica do Administrador: ${body.context.customInstruction.trim()}`,
+        );
+      }
+
+      let detectedTicketRegion: 'BR' | 'ES' | 'EN' | null = null;
+      if (body.context?.ticket) {
+        const t = body.context.ticket;
+        const playerTexts = t.messages
+          .filter((m) => m.senderRole === 'player')
+          .map((m) => m.text)
+          .filter(Boolean);
+        const sample = (playerTexts[playerTexts.length - 1] || t.subject || '').toLowerCase();
+        const ptHits =
+          (sample.match(/[ãõçêâô]/g)?.length ?? 0) * 5 +
+          (sample.match(/\b(não|nao|você|voce|olá|ola|oi|obrigado|obrigada|preciso|quero|meu|minha|eu|estou|está|estão|ajuda|dúvida|duvida|então|entao|muito|isso|senha|conta|roupa|moedas|bom dia|boa tarde|boa noite|tudo bem|como faço|como posso|consigo|pra|pro)\b/g)?.length ?? 0) * 3;
+        const esHits =
+          (sample.match(/[ñ¿¡]/g)?.length ?? 0) * 6 +
+          (sample.match(/\b(hola|buenas|gracias|necesito|quiero|mi|mis|tengo|estoy|puedo|ayuda|duda|pregunta|entonces|muy|esto|eso|contraseña|contrasena|ropa|monedas|buenos días|buenos dias|buenas tardes|buenas noches|cómo|como puedo|por favor|no puedo|entrar|salir|cambiar)\b/g)?.length ?? 0) * 3;
+        const enHits =
+          (sample.match(/\b(hello|hi|hey|thanks|thank you|please|need|help|how|what|why|when|where|can|could|would|my|your|account|password|login|game|clothes|coins|issue|error|problem|question|good morning|good afternoon|good evening|forgot|lost|buy)\b/g)?.length ?? 0) * 3;
+        if (ptHits > esHits && ptHits > enHits) detectedTicketRegion = 'BR';
+        else if (esHits > ptHits && esHits > enHits) detectedTicketRegion = 'ES';
+        else if (enHits > ptHits && enHits > esHits) detectedTicketRegion = 'EN';
+      }
+
+      const effectiveRegion = detectedTicketRegion || botRegion;
+      const languageDirective =
+        effectiveRegion === 'ES' || (!detectedTicketRegion && botTier === 'cm_es')
+          ? 'IDIOMA OBLIGATORIO: Responde 100% en Español claro, natural y cordial.'
+          : effectiveRegion === 'EN' || (!detectedTicketRegion && botTier === 'cm_en')
+            ? 'MANDATORY LANGUAGE: Reply 100% in clear, natural, friendly English.'
+            : 'IDIOMA OBRIGATÓRIO: Responda 100% em Português do Brasil claro, natural e cordial.';
+
+      const systemInstruction = [
+        `Você é ${botName} (@${body.botProfile?.username || botName}), ocupando o cargo oficial "${botTitle}" (${botTier}, servidor ${effectiveRegion}) no jogo social 3D Nocturne Vale Club.`,
+        `Atribuição do seu cargo: ${roleDescription}`,
+        languageDirective,
+        customPersona ? `Diretriz de personalidade definida pelo Admin: ${customPersona}` : '',
+        'REGRAS INVIOLÁVEIS:',
+        '1. Você é uma PESSOA REAL da equipe Staff do Nocturne Vale Club. NUNCA diga, insinue ou revele ser um bot, IA, assistente virtual, modelo de linguagem ou sistema automático.',
+        '2. Responda com inteligência avançada, clareza cristalina, precisão direta e naturalidade humana SEMPRE no mesmo idioma da pergunta do jogador (Português para BR, Espanhol para ES, Inglês para EN).',
+        '3. Capacidade de resposta ampla e irrestrita:',
+        '   - Para dúvidas do Nocturne Vale Club (login, recuperação de senha, cadastro, Starplaza, itens VIP/Lendários, Suíte 2D/3D, Salas Públicas/Privadas com DJ YouTube, Loja Premium AM e VIP via PIX, Notícias, Regras e Tickets), dê instruções exatas e práticas.',
+        '   - Para QUALQUER outra pergunta (dúvidas gerais, tecnologia, matemática, redação, explicações, curiosidades ou orientações cotidianas), responda de forma direta, objetiva, precisa e muito clara.',
+        '4. Leia o histórico da conversa no Ticket antes de responder. Se for uma continuação/réplica, vá direto ao ponto sem repetir saudações longas.',
+        taskType === 'ticket_reply'
+          ? `5. Para resposta de Ticket, seja objetivo e claro no campo "replyText" (sem enrolação e sem incluir assinatura no final, pois o sistema anexa automaticamente seu nome e assinatura oficial).`
+          : '5. Execute exatamente a tarefa solicitada conforme seu cargo e devolva ações concretas em JSON.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const taskPromptMap: Record<string, string> = {
+        ticket_reply:
+          'Responda diretamente e com precisão máxima à última mensagem do jogador no Ticket abaixo, no idioma exato em que ele escreveu.',
+        moderate_room:
+          'Faça uma análise minuciosa das mensagens recentes e denúncias da sala. Se houver violação clara (ofensa, golpe, assédio, spam pesado), defina moderationAction ("warn", "mute" ou "ban"), targetUsername exato e moderationReason. Se tudo estiver saudável, defina moderationAction="none" e escreva uma fala natural de presença da moderação em roomMessage.',
+        assist_support:
+          'Analise a dúvida ou contexto da sala/solicitação e escreva uma explicação útil, simpática e clara para ajudar o jogador em roomMessage e replyText.',
+        reception_welcome:
+          'Crie uma mensagem calorosa, elegante e convidativa de recepção para o chat da sala apresentando os destaques do clube em roomMessage e replyText.',
+        staff_coordination:
+          'Execute a tarefa ou orientação solicitada com postura profissional de Staff oficial, fornecendo replyText, roomMessage (se aplicável) e summary executivo.',
+        designer_concept:
+          'Proponha um conceito inédito de peça/coleção 3D (com cores, estilo, categoria VIP ou Lendário) e uma chamada para comunidade em replyText e roomMessage.',
+      };
+
+      const isTicketReply = taskType === 'ticket_reply';
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `${taskPromptMap[taskType] || taskPromptMap.staff_coordination}\n\nContexto:\n${contextLines.join('\n\n') || 'Sem contexto adicional além da rotina do cargo.'}`,
+        config: {
+          systemInstruction,
+          thinkingConfig: {
+            thinkingLevel: isTicketReply ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM,
+          },
+          responseMimeType: 'application/json',
+          responseSchema: isTicketReply
+            ? {
+                type: Type.OBJECT,
+                properties: {
+                  replyText: {
+                    type: Type.STRING,
+                    description:
+                      'Resposta direta, precisa, humana e no idioma exato do jogador (sem assinatura no final).',
+                  },
+                  summary: {
+                    type: Type.STRING,
+                    description: 'Resumo de 1 linha para o log administrativo.',
+                  },
+                },
+                required: ['replyText', 'summary'],
+              }
+            : {
+                type: Type.OBJECT,
+                properties: {
+                  replyText: {
+                    type: Type.STRING,
+                    description:
+                      'Resposta principal inteligente e humana para ticket ou painel.',
+                  },
+                  roomMessage: {
+                    type: Type.STRING,
+                    description:
+                      'Mensagem natural opcional para enviar no chat da sala atual.',
+                  },
+                  summary: {
+                    type: Type.STRING,
+                    description:
+                      'Resumo curto da análise/ação executada para o log do Administrador.',
+                  },
+                  moderationAction: {
+                    type: Type.STRING,
+                    description: 'Valor exato: "none", "warn", "mute" ou "ban".',
+                  },
+                  targetUsername: {
+                    type: Type.STRING,
+                    description:
+                      'Nome do usuário alvo caso moderationAction seja diferente de "none".',
+                  },
+                  moderationReason: {
+                    type: Type.STRING,
+                    description: 'Motivo objetivo da moderação caso aplicável.',
+                  },
+                  newsTitle: {
+                    type: Type.STRING,
+                    description: 'Título sugerido para notícia caso aplicável.',
+                  },
+                  newsSummary: {
+                    type: Type.STRING,
+                    description: 'Resumo sugerido para notícia caso aplicável.',
+                  },
+                },
+                required: ['replyText', 'summary', 'moderationAction'],
+              },
+        },
+      });
+
+      const rawText = response.text;
+      if (!rawText) {
+        res.status(502).json({
+          ok: false,
+          error: 'O modelo Gemini não retornou resposta válida.',
+        });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as {
+        replyText?: string;
+        roomMessage?: string;
+        summary?: string;
+        moderationAction?: string;
+        targetUsername?: string;
+        moderationReason?: string;
+        newsTitle?: string;
+        newsSummary?: string;
+      };
+
+      let replyText = (parsed.replyText || '').trim();
+      if (taskType === 'ticket_reply' && replyText) {
+        if (
+          !replyText
+            .toLowerCase()
+            .includes('atenciosamente community manager do nocturne vale')
+        ) {
+          replyText = `${replyText}\n\n${botName}\nAtenciosamente Community Manager do Nocturne Vale`;
+        }
+      }
+
+      const allowedModActions = ['none', 'warn', 'mute', 'ban'] as const;
+      const modAction = allowedModActions.includes(
+        parsed.moderationAction as (typeof allowedModActions)[number],
+      )
+        ? (parsed.moderationAction as (typeof allowedModActions)[number])
+        : 'none';
+
+      res.json({
+        ok: true,
+        result: {
+          replyText,
+          roomMessage: (parsed.roomMessage || '').trim() || undefined,
+          summary: (parsed.summary || 'Tarefa concluída pelo integrante da Staff.').trim(),
+          moderationAction: modAction,
+          targetUsername: (parsed.targetUsername || '').trim() || undefined,
+          moderationReason: (parsed.moderationReason || '').trim() || undefined,
+          newsTitle: (parsed.newsTitle || '').trim() || undefined,
+          newsSummary: (parsed.newsSummary || '').trim() || undefined,
+        },
+      });
+    } catch (error) {
+      const errMsg =
+        error instanceof Error ? error.message : 'Falha na execução de tarefa IA.';
+      console.error('[api/ai/bot-execute-task] error:', errMsg);
+      res.status(500).json({
+        ok: false,
+        error: `Falha ao executar tarefa inteligente: ${errMsg}`,
       });
     }
   });

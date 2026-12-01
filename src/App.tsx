@@ -10,7 +10,7 @@
  * - ModPanel: Hierarquia Staff, Ferramentas do Administrador, Ateliê de Criação e IA Autônoma.
  */
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Coins, LogOut, Megaphone, Sparkles, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { isInfiniteAdminAccount, type LoginXpAwardResult } from './utils/levelSystem';
 import { CountryFlag } from './components/CountryFlag';
@@ -65,6 +65,7 @@ import {
   appendAiLog,
   evaluateMessageWithSentinelBot,
   loadAiLogs,
+  runBotAutonomousLifeTick,
 } from './utils/aiBots';
 import {
   appendRoomMessage,
@@ -86,6 +87,7 @@ import {
   getAccountByIdOrUsername,
   getModeratorServer,
   inferServerRegionFromCountry,
+  isHiredBotAccountId,
   isItemCompatibleWithGender,
   isPrimaryAdminAccount,
   isVipAccount,
@@ -162,6 +164,26 @@ export default function App() {
     ],
     [],
   );
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const runIfHiredBotsExist = () => {
+      const hasHiredBot = loadAccounts().some(
+        (a) => a.isBot && isHiredBotAccountId(a.id) && a.botActive !== false,
+      );
+      if (!hasHiredBot) return;
+      const tick = runBotAutonomousLifeTick();
+      if (tick.worldUpdated) {
+        setWorldState(loadWorldState());
+      }
+      if (tick.logsUpdated) {
+        setAiLogs(loadAiLogs());
+      }
+    };
+    runIfHiredBotsExist();
+    const timer = window.setInterval(runIfHiredBotsExist, 25_000);
+    return () => window.clearInterval(timer);
+  }, [currentUser, setAiLogs, setWorldState]);
 
   const handleAuthenticated = (
     account: UserAccount,

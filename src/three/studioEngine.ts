@@ -216,6 +216,118 @@ export function getIrisCanvasTexture(gender: 'masculino' | 'feminino' | 'neutro'
   return tex;
 }
 
+export function getForgedDarkIronTextures(): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const mapKey = 'forged_dark_iron_albedo_v1';
+  const bumpKey = 'forged_dark_iron_bump_v1';
+  const cachedMap = textureCache.get(mapKey);
+  const cachedBump = textureCache.get(bumpKey);
+  if (cachedMap && cachedBump) {
+    return { map: cachedMap, bumpMap: cachedBump };
+  }
+
+  const size = 256;
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const actx = albedoCanvas.getContext('2d');
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bctx = bumpCanvas.getContext('2d');
+
+  let seed = 4197;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  if (actx && bctx) {
+    const grad = actx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, '#3d424c');
+    grad.addColorStop(0.5, '#2b2f37');
+    grad.addColorStop(1, '#363b45');
+    actx.fillStyle = grad;
+    actx.fillRect(0, 0, size, size);
+
+    bctx.fillStyle = '#808080';
+    bctx.fillRect(0, 0, size, size);
+
+    // Hammered forged steel facets & subtle pitting
+    for (let i = 0; i < 420; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const rx = 3 + rand() * 11;
+      const ry = 2 + rand() * 8;
+      const rot = rand() * Math.PI;
+      const dark = rand() > 0.42;
+
+      actx.save();
+      actx.translate(x, y);
+      actx.rotate(rot);
+      actx.fillStyle = dark ? 'rgba(18, 20, 26, 0.28)' : 'rgba(118, 128, 145, 0.16)';
+      actx.beginPath();
+      actx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      actx.fill();
+      actx.restore();
+
+      bctx.save();
+      bctx.translate(x, y);
+      bctx.rotate(rot);
+      bctx.fillStyle = dark ? 'rgba(65, 65, 65, 0.34)' : 'rgba(195, 195, 195, 0.24)';
+      bctx.beginPath();
+      bctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      bctx.fill();
+      bctx.restore();
+    }
+
+    // Fine worn-steel brushed micro-scratches
+    for (let i = 0; i < 160; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const len = 8 + rand() * 34;
+      const ang = (rand() - 0.5) * 0.9;
+      const x2 = x + Math.cos(ang) * len;
+      const y2 = y + Math.sin(ang) * len;
+
+      actx.strokeStyle = rand() > 0.35 ? 'rgba(185, 196, 214, 0.16)' : 'rgba(12, 14, 18, 0.26)';
+      actx.lineWidth = 0.7 + rand() * 1.1;
+      actx.beginPath();
+      actx.moveTo(x, y);
+      actx.lineTo(x2, y2);
+      actx.stroke();
+
+      bctx.strokeStyle = 'rgba(215, 215, 215, 0.28)';
+      bctx.lineWidth = 0.8 + rand() * 0.9;
+      bctx.beginPath();
+      bctx.moveTo(x, y);
+      bctx.lineTo(x2, y2);
+      bctx.stroke();
+    }
+  }
+
+  const map = new THREE.CanvasTexture(albedoCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2, 2);
+  map.anisotropy = 4;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(2, 2);
+  bumpMap.anisotropy = 4;
+
+  textureCache.set(mapKey, map);
+  textureCache.set(bumpKey, bumpMap);
+  return { map, bumpMap };
+}
+
 export function getFabricCanvasTexture(
   primaryHex: string,
   secondaryHex: string,

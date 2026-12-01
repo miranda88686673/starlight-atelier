@@ -83,8 +83,13 @@ const DB_FILE_PATH = resolveDbFilePath();
 export const PRESENCE_AWAY_THRESHOLD_MS = 3 * 60 * 1000; // 3 minutos
 export const DEFAULT_LOJA_PREMIUM_PIX_KEY = '7198826894';
 
+function isHiredBotIdServer(id?: string): boolean {
+  return Boolean(id && id.startsWith('acc_hired_bot_'));
+}
+
 function isBotOrSeededStaffId(id?: string): boolean {
   if (!id) return false;
+  if (isHiredBotIdServer(id)) return false;
   if (id === 'bot_designer_global') return true;
   if (id.startsWith('acc_bot_')) return true;
   if (id.startsWith('acc_staff_') && !id.startsWith('acc_staff_human_')) return true;
@@ -113,9 +118,10 @@ function migrateAccountTitleAndStripBot(acc: UserAccount): UserAccount {
       nextTitle = `Community Manager (${region})`;
     }
   }
+  const hiredBot = isHiredBotIdServer(acc.id);
   return {
     ...acc,
-    isBot: false,
+    isBot: hiredBot,
     staffRoleTitle: nextTitle,
   };
 }
@@ -226,10 +232,10 @@ function sanitizeRoomsSnapshotNoBots(
   const nextPresences: NonNullable<ServerDatabaseDocument['roomsSnapshot']>['presences'] = {};
   for (const [cid, pres] of Object.entries(snapshot.presences ?? {})) {
     if (!pres) continue;
+    const isHiredBotPresence = cid.startsWith('bot_live_acc_hired_bot_');
     if (
-      pres.isBot ||
-      cid.startsWith('bot_live_') ||
-      cid.startsWith('npc_')
+      !isHiredBotPresence &&
+      (pres.isBot || cid.startsWith('bot_live_') || cid.startsWith('npc_'))
     ) {
       continue;
     }
@@ -418,7 +424,7 @@ class NocturneValeServerDatabase {
   private hydrateSeededAccounts(existing: UserAccount[]): UserAccount[] {
     const seeded = createSeededServerAccounts();
     const cleaned = existing.filter(
-      (acc) => !acc.isBot && !isBotOrSeededStaffId(acc.id),
+      (acc) => isHiredBotIdServer(acc.id) || (!acc.isBot && !isBotOrSeededStaffId(acc.id)),
     );
     const list = cleaned.map((rawAcc) => {
       const acc = migrateAccountTitleAndStripBot(rawAcc);
@@ -613,6 +619,10 @@ class NocturneValeServerDatabase {
 
   findAccountById(accountId: string): UserAccount | undefined {
     return this.doc.accounts.find((a) => a.id === accountId);
+  }
+
+  getPlayerProgressByAccountId(accountId: string): PlayerProgressState | undefined {
+    return this.doc.playersById[accountId];
   }
 
   /** Registra nova conta no banco centralizado com nome único unificado e e-mail exclusivo */
@@ -1098,10 +1108,14 @@ class NocturneValeServerDatabase {
     const now = Date.now();
 
     if (Array.isArray(patch.accounts) && patch.accounts.length > 0) {
-      // Preserva hashes existentes no servidor e bloqueia contas bot/seed antigas
+      // Preserva hashes existentes no servidor, mantém bots contratados pelo Admin e bloqueia seeds antigas
       const prevById = new Map(this.doc.accounts.map((a) => [a.id, a]));
       this.doc.accounts = patch.accounts
-        .filter((incoming) => !incoming.isBot && !isBotOrSeededStaffId(incoming.id))
+        .filter(
+          (incoming) =>
+            isHiredBotIdServer(incoming.id) ||
+            (!incoming.isBot && !isBotOrSeededStaffId(incoming.id)),
+        )
         .map((rawIncoming) => {
           const incoming = migrateAccountTitleAndStripBot(rawIncoming);
           const prev = prevById.get(incoming.id);
@@ -2054,7 +2068,12 @@ class NocturneValeServerDatabase {
     const now = Date.now();
     const nextPresences: Record<string, RoomAvatarPresence> = {};
     for (const [cid, p] of Object.entries(snap.presences ?? {})) {
-      if (p && !p.isBot && !cid.startsWith('bot_live_') && !cid.startsWith('npc_') && now - (p.lastSeen || 0) < 90_000) {
+      const isHiredBotPresence = cid.startsWith('bot_live_acc_hired_bot_');
+      if (
+        p &&
+        (isHiredBotPresence || (!p.isBot && !cid.startsWith('bot_live_') && !cid.startsWith('npc_'))) &&
+        now - (p.lastSeen || 0) < 90_000
+      ) {
         nextPresences[cid] = p;
       }
     }

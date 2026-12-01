@@ -26,6 +26,7 @@ import type {
   SupportTicket,
 } from '../../types/game';
 import type { SharedRoomsSnapshot } from '../../utils/realtime';
+import { isBackendApiAvailable } from '../../utils/apiClient';
 
 export interface RoomTerminatedNotice {
   roomId: string;
@@ -233,7 +234,7 @@ export function emitStatePatchToServer(patch: StateSyncPatchPayload): void {
     return;
   }
 
-  if (typeof fetch !== 'undefined') {
+  if (typeof fetch !== 'undefined' && isBackendApiAvailable()) {
     void fetch('/api/state/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

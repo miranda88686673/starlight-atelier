@@ -28,6 +28,7 @@ import {
   addCustomFurnitureToWorld,
   getFullClothingCatalog,
   getFullFurnitureCatalog,
+  isHiredBotAccountId,
   isItemCompatibleWithGender,
   isVipAccount,
   loadAccounts,
@@ -229,15 +230,16 @@ export function clearAiLogs(): AiMaintenanceLogEntry[] {
   return [];
 }
 
-/** Retorna todos os bots técnicos/engenheiros ativos (Manutenção, Híbrido ou Gerentes da Comunidade) */
+/** Retorna todos os bots técnicos/engenheiros ativos (Manutenção ou Híbrido; exclui CMs restritos a tickets) */
 export function getTechnicalAiBots(accounts: UserAccount[] = loadAccounts()): UserAccount[] {
   return accounts.filter(
     (acc) =>
       acc.isBot &&
+      isHiredBotAccountId(acc.id) &&
       acc.botActive !== false &&
+      !acc.staffRoleTier?.startsWith('cm_') &&
       (acc.botAiSpecialty === 'maintenance' ||
         acc.botAiSpecialty === 'hybrid' ||
-        acc.staffRoleTier?.startsWith('cm_') ||
         !acc.botAiSpecialty),
   );
 }
@@ -250,6 +252,7 @@ export function getSentinelAiBotForServer(
   const activeSentinels = accounts.filter(
     (acc) =>
       acc.isBot &&
+      isHiredBotAccountId(acc.id) &&
       acc.botActive !== false &&
       (acc.botAiSpecialty === 'moderation' ||
         acc.botAiSpecialty === 'hybrid' ||
@@ -279,6 +282,7 @@ export function getCommunityManagerBotForServer(
     accounts.find(
       (acc) =>
         acc.isBot &&
+        isHiredBotAccountId(acc.id) &&
         acc.botActive !== false &&
         (acc.staffRoleTier === `cm_${server.toLowerCase()}` ||
           (acc.staffRoleTier?.startsWith('cm_') && acc.serverRegion === server)),
@@ -1125,7 +1129,8 @@ export function maybeGetCommunityManagerReply(params: {
   senderUsername: string;
 }): { bot: UserAccount; replyText: string } | null {
   const cmBot = getCommunityManagerBotForServer(params.roomServer);
-  if (!cmBot || cmBot.botRoamRooms === false) return null;
+  // Bots com cargo Community Manager atuam exclusivamente respondendo aos tickets da aba de login
+  if (!cmBot || cmBot.isBot || cmBot.botRoamRooms === false) return null;
 
   const norm = stripAccents(params.text);
   const user = normalizeUsername(params.senderUsername);
@@ -1593,11 +1598,25 @@ export function runDesignerWardrobeAudit(triggeredBy?: string): {
 function emitLocalizedCommunityNewsForRelease(params: {
   releaseKind: 'fashion_2h' | 'vip_weekly' | 'furniture' | 'room';
   itemName: string;
+  itemId?: string;
+  itemKind?: 'clothing' | 'furniture';
+  isVipOnly?: boolean;
+  isLegendary?: boolean;
   collectionTag: string;
   price?: number;
   accounts: UserAccount[];
 }): void {
-  const { releaseKind, itemName, collectionTag, price, accounts } = params;
+  const {
+    releaseKind,
+    itemName,
+    itemId,
+    itemKind,
+    isVipOnly,
+    isLegendary,
+    collectionTag,
+    price,
+    accounts,
+  } = params;
   const cmBr =
     accounts.find((a) => a.staffRoleTier === 'cm_br') ??
     accounts.find((a) => a.staffRoleTier === 'designer_global');
@@ -1620,6 +1639,24 @@ function emitLocalizedCommunityNewsForRelease(params: {
         ? 'Atualizações'
         : 'Lançamentos';
 
+  const tierBadge: 'VIP' | 'LENDÁRIO' | 'VIP · LENDÁRIO' | undefined =
+    isVipOnly && isLegendary
+      ? 'VIP · LENDÁRIO'
+      : isLegendary
+        ? 'LENDÁRIO'
+        : isVipOnly
+          ? 'VIP'
+          : undefined;
+
+  const itemReleaseFields = itemId
+    ? {
+        featuredItemIds: [itemId],
+        featuredItemKind: itemKind ?? 'clothing',
+        featuredItemName: itemName,
+        featuredItemTierBadge: tierBadge,
+      }
+    : {};
+
   if (cmBr) {
     publishNewsPostToWorld({
       title:
@@ -1639,6 +1676,7 @@ function emitLocalizedCommunityNewsForRelease(params: {
       authorUsername: cmBr.username,
       authorDisplayName: cmBr.displayName,
       authorRoleTier: cmBr.staffRoleTier ?? 'cm_br',
+      ...itemReleaseFields,
     });
   }
 
@@ -1658,6 +1696,7 @@ function emitLocalizedCommunityNewsForRelease(params: {
       authorUsername: cmEs.username,
       authorDisplayName: cmEs.displayName,
       authorRoleTier: cmEs.staffRoleTier ?? 'cm_es',
+      ...itemReleaseFields,
     });
   }
 
@@ -1677,6 +1716,7 @@ function emitLocalizedCommunityNewsForRelease(params: {
       authorUsername: cmEn.username,
       authorDisplayName: cmEn.displayName,
       authorRoleTier: cmEn.staffRoleTier ?? 'cm_en',
+      ...itemReleaseFields,
     });
   }
 }
@@ -1725,8 +1765,8 @@ export function runBotAutonomousLifeTick(options?: {
   let logsUpdated = false;
   let createdSummary: string | undefined;
 
-  // Trava estrita: nunca cria novos bots automaticamente; opera somente nos bots já cadastrados
-  const bots = accounts.filter((a) => a.isBot);
+  // Trava estrita: somente bots expressamente contratados pelo Administrador Geral
+  const bots = accounts.filter((a) => a.isBot && isHiredBotAccountId(a.id));
   const fullCatalog = getFullClothingCatalog(world);
   const now = Date.now();
 
@@ -1734,8 +1774,10 @@ export function runBotAutonomousLifeTick(options?: {
     const botClientId = `bot_live_${bot.id}`;
     const botProgress = loadPlayerProgress(bot.id, bot.avatarGender);
 
-    // Regra 1: Se o bot estiver desativado, fora das salas ou offline, retira imediatamente
+    // Regra 1: Community Manager bots atuam exclusivamente nos tickets da aba de login;
+    // outros bots desativados, fora das salas ou offline também saem imediatamente.
     if (
+      bot.staffRoleTier?.startsWith('cm_') ||
       bot.botActive === false ||
       bot.botRoamRooms === false ||
       botProgress.presenceStatus === 'offline'
@@ -1899,6 +1941,10 @@ export function runBotAutonomousLifeTick(options?: {
         emitLocalizedCommunityNewsForRelease({
           releaseKind: 'vip_weekly',
           itemName: newVipItem.name,
+          itemId: newVipItem.id,
+          itemKind: 'clothing',
+          isVipOnly: true,
+          isLegendary: true,
           collectionTag: newVipItem.collectionTag ?? 'Boutique VIP',
           price: newVipItem.price,
           accounts,
@@ -1969,6 +2015,10 @@ export function runBotAutonomousLifeTick(options?: {
           emitLocalizedCommunityNewsForRelease({
             releaseKind: 'fashion_2h',
             itemName: newPiece.name,
+            itemId: newPiece.id,
+            itemKind: 'clothing',
+            isVipOnly: Boolean(newPiece.isVipOnly),
+            isLegendary: Boolean(newPiece.isLegendary),
             collectionTag: newPiece.collectionTag ?? 'Tendências EUA',
             price: newPiece.price,
             accounts,
@@ -2010,6 +2060,10 @@ export function runBotAutonomousLifeTick(options?: {
           emitLocalizedCommunityNewsForRelease({
             releaseKind: 'furniture',
             itemName: newFurn.name,
+            itemId: newFurn.id,
+            itemKind: 'furniture',
+            isVipOnly: Boolean(newFurn.isVipOnly),
+            isLegendary: false,
             collectionTag: 'Arquitetura de Suítes',
             price: newFurn.price,
             accounts,

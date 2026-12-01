@@ -1,0 +1,502 @@
+import {
+  limitToLast,
+  onDisconnect,
+  onValue,
+  query,
+  ref,
+  remove,
+  serverTimestamp,
+  set,
+  type Database,
+  type DatabaseReference,
+  type Unsubscribe,
+} from 'firebase/database';
+import { getRealtimeDatabase, getRealtimeDatabaseUrl } from '../firebase';
+import type {
+  RoomAvatarPresence,
+  RoomChatMessage,
+  RoomDef,
+  RoomDjTrack,
+  RoomId,
+} from '../types/game';
+
+export type MultiplayerMode = 'rtdb' | 'local';
+
+const PRESENCE_STALE_MS = 90_000;
+const MAX_AVATAR_DATA_URL_LEN = 180_000;
+
+let rtdbDisabledForSession = false;
+let activePresenceRef: DatabaseReference | null = null;
+let cachedServerTimeOffsetMs = 0;
+let offsetListenerAttached = false;
+
+function sanitizeRtdbKey(raw: string, fallback = 'default'): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[.#$\[\]/]/g, '_')
+    .slice(0, 128);
+  return cleaned || fallback;
+}
+
+/**
+ * Firebase RTDB rejeita qualquer propriedade com valor `undefined`.
+ * Remove `undefined` recursivamente e evita payloads gigantes de imagem inline.
+ */
+function stripUndefinedDeep<T>(value: T): T {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v === undefined) continue;
+    if (
+      k === 'customAvatarUrl' &&
+      typeof v === 'string' &&
+      v.length > MAX_AVATAR_DATA_URL_LEN
+    ) {
+      continue;
+    }
+    out[k] = stripUndefinedDeep(v);
+  }
+  return out as T;
+}
+
+function getSafeRtdb(): Database | null {
+  if (rtdbDisabledForSession) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
+  }
+  const db = getRealtimeDatabase();
+  if (!db) return null;
+
+  if (!offsetListenerAttached) {
+    offsetListenerAttached = true;
+    try {
+      const offsetRef = ref(db, '.info/serverTimeOffset');
+      onValue(
+        offsetRef,
+        (snap) => {
+          const val = snap.val();
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            cachedServerTimeOffsetMs = val;
+          }
+        },
+        () => {
+          // Ignora silenciosamente se offline
+        },
+      );
+    } catch {
+      // Silencioso
+    }
+  }
+
+  return db;
+}
+
+function handleRtdbError(scope: string, error: unknown): void {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes('permission_denied') ||
+    lower.includes('permission denied') ||
+    lower.includes('invalid') ||
+    lower.includes('firebaseio')
+  ) {
+    rtdbDisabledForSession = true;
+    console.warn(
+      `[Multiplayer] RTDB indisponível (${scope}). Alternando para modo local sem interrupções.`,
+    );
+  }
+}
+
+export function isRealtimeMultiplayerConfigured(): boolean {
+  return Boolean(getRealtimeDatabaseUrl()) && !rtdbDisabledForSession;
+}
+
+export function getMultiplayerMode(): MultiplayerMode {
+  return getSafeRtdb() ? 'rtdb' : 'local';
+}
+
+export function getEstimatedServerNow(): number {
+  return Date.now() + cachedServerTimeOffsetMs;
+}
+
+/**
+ * Publica ou atualiza a presença do jogador na sala no Firebase RTDB,
+ * sincronizando ID/nome, posição X/Y, rotação 3D (`rotY`), animação e visual.
+ */
+export async function publishRoomPlayerPresence(
+  roomId: RoomId,
+  presence: RoomAvatarPresence,
+): Promise<boolean> {
+  const db = getSafeRtdb();
+  if (!db || !roomId || !presence.clientId) return false;
+
+  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  const safeClient = sanitizeRtdbKey(presence.clientId, 'cli');
+  const playerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
+
+  try {
+    if (activePresenceRef && activePresenceRef.toString() !== playerRef.toString()) {
+      const prevRef = activePresenceRef;
+      activePresenceRef = playerRef;
+      void onDisconnect(prevRef).cancel().catch(() => undefined);
+      void remove(prevRef).catch(() => undefined);
+    } else {
+      activePresenceRef = playerRef;
+    }
+
+    await onDisconnect(playerRef).remove().catch(() => undefined);
+
+    const payload = stripUndefinedDeep({
+      ...presence,
+      roomId,
+      rotY:
+        typeof presence.rotY === 'number' && Number.isFinite(presence.rotY)
+          ? Number(presence.rotY.toFixed(3))
+          : presence.facing === 'left'
+            ? -0.47
+            : 0.47,
+      lastSeen: getEstimatedServerNow(),
+      serverUpdatedAt: serverTimestamp(),
+    });
+
+    await set(playerRef, payload);
+    return true;
+  } catch (err) {
+    handleRtdbError('publishRoomPlayerPresence', err);
+    return false;
+  }
+}
+
+/**
+ * Remove imediatamente o avatar da sala no Firebase RTDB (ao trocar de sala ou sair).
+ */
+export async function removeRoomPlayerPresence(
+  roomId: RoomId,
+  clientId: string,
+): Promise<void> {
+  const db = getSafeRtdb();
+  if (!db || !roomId || !clientId) return;
+
+  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  const safeClient = sanitizeRtdbKey(clientId, 'cli');
+  const playerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
+
+  if (activePresenceRef && activePresenceRef.toString() === playerRef.toString()) {
+    activePresenceRef = null;
+  }
+
+  try {
+    await onDisconnect(playerRef).cancel().catch(() => undefined);
+    await remove(playerRef);
+  } catch (err) {
+    handleRtdbError('removeRoomPlayerPresence', err);
+  }
+}
+
+/**
+ * Assina em tempo real todos os avatares conectados na mesma sala.
+ * Garante reconexão automática de `onDisconnect` quando `.info/connected` volta a ficar online.
+ */
+export function subscribeRoomPlayers(
+  roomId: RoomId,
+  localClientId: string,
+  getLocalPresence: () => RoomAvatarPresence | null,
+  onPlayersChanged: (players: RoomAvatarPresence[]) => void,
+): Unsubscribe {
+  const db = getSafeRtdb();
+  if (!db || !roomId) {
+    onPlayersChanged([]);
+    return () => undefined;
+  }
+
+  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  const safeClient = sanitizeRtdbKey(localClientId, 'cli');
+  const playersRef = ref(db, `nocturne_rooms/${safeRoom}/players`);
+  const myPlayerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
+  const connectedRef = ref(db, '.info/connected');
+
+  let unsubPlayers: Unsubscribe = () => undefined;
+  let unsubConnected: Unsubscribe = () => undefined;
+
+  try {
+    unsubConnected = onValue(
+      connectedRef,
+      (snap) => {
+        if (snap.val() === true) {
+          const localPresence = getLocalPresence();
+          if (localPresence && localPresence.roomId === roomId) {
+            void publishRoomPlayerPresence(roomId, localPresence);
+          } else {
+            void onDisconnect(myPlayerRef).remove().catch(() => undefined);
+          }
+        }
+      },
+      () => {
+        // Silencioso
+      },
+    );
+
+    unsubPlayers = onValue(
+      playersRef,
+      (snap) => {
+        const val = snap.val() as Record<string, RoomAvatarPresence & { serverUpdatedAt?: number }> | null;
+        if (!val || typeof val !== 'object') {
+          onPlayersChanged([]);
+          return;
+        }
+        const serverNow = getEstimatedServerNow();
+        const localNow = Date.now();
+        const list: RoomAvatarPresence[] = [];
+
+        for (const rawEntry of Object.values(val)) {
+          if (!rawEntry || typeof rawEntry !== 'object' || !rawEntry.clientId || !rawEntry.username) {
+            continue;
+          }
+          const remoteTs =
+            typeof rawEntry.serverUpdatedAt === 'number'
+              ? rawEntry.serverUpdatedAt
+              : typeof rawEntry.lastSeen === 'number'
+                ? rawEntry.lastSeen
+                : serverNow;
+
+          if (serverNow - remoteTs > PRESENCE_STALE_MS && rawEntry.clientId !== localClientId) {
+            continue;
+          }
+
+          list.push({
+            ...rawEntry,
+            roomId,
+            lastSeen: localNow,
+          });
+        }
+
+        onPlayersChanged(list);
+      },
+      (err) => {
+        handleRtdbError('subscribeRoomPlayers', err);
+        onPlayersChanged([]);
+      },
+    );
+  } catch (err) {
+    handleRtdbError('subscribeRoomPlayers_init', err);
+    onPlayersChanged([]);
+  }
+
+  return () => {
+    try {
+      unsubConnected();
+      unsubPlayers();
+    } catch {
+      // Silencioso
+    }
+  };
+}
+
+/**
+ * Envia uma mensagem de chat para a sala no Firebase RTDB.
+ */
+export async function publishRoomChatMessage(
+  roomId: RoomId,
+  message: RoomChatMessage,
+): Promise<boolean> {
+  const db = getSafeRtdb();
+  if (!db || !roomId || !message.id || !message.text) return false;
+
+  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  const safeMsgId = sanitizeRtdbKey(message.id, `msg_${Date.now()}`);
+  const msgRef = ref(db, `nocturne_rooms/${safeRoom}/messages/${safeMsgId}`);
+
+  try {
+    const payload = stripUndefinedDeep({
+      ...message,
+      roomId,
+      createdAt: message.createdAt || getEstimatedServerNow(),
+    });
+    await set(msgRef, payload);
+    return true;
+  } catch (err) {
+    handleRtdbError('publishRoomChatMessage', err);
+    return false;
+  }
+}
+
+/**
+ * Limpa as mensagens da sala no Firebase RTDB (comando /limpar).
+ */
+export async function clearRoomChatMessagesRtdb(roomId: RoomId): Promise<void> {
+  const db = getSafeRtdb();
+  if (!db || !roomId) return;
+  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  try {
+    await remove(ref(db, `nocturne_rooms/${safeRoom}/messages`));
+  } catch (err) {
+    handleRtdbError('clearRoomChatMessagesRtdb', err);
+  }
+}
+
+/**
+ * Assina as últimas 80 mensagens de chat da sala em tempo real via Firebase RTDB.
+ */
+export function subscribeRoomChatMessages(
+  roomId: RoomId,
+  onMessagesChanged: (messages: RoomChatMessage[]) => void,
+): Unsubscribe {
+  const db = getSafeRtdb();
+  if (!db || !roomId) {
+    onMessagesChanged([]);
+    return () => undefined;
+  }
+
+  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  const msgsQuery = query(
+    ref(db, `nocturne_rooms/${safeRoom}/messages`),
+    limitToLast(80),
+  );
+
+  try {
+    return onValue(
+      msgsQuery,
+      (snap) => {
+        const val = snap.val() as Record<string, RoomChatMessage> | null;
+        if (!val || typeof val !== 'object') {
+          onMessagesChanged([]);
+          return;
+        }
+        const list = Object.values(val)
+          .filter(
+            (m): m is RoomChatMessage =>
+              Boolean(m && typeof m === 'object' && m.id && m.text && m.senderUsername),
+          )
+          .map((m) => ({
+            ...m,
+            roomId,
+            createdAt: typeof m.createdAt === 'number' ? m.createdAt : Date.now(),
+          }))
+          .sort((a, b) => {
+            if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+            return a.id.localeCompare(b.id);
+          });
+        onMessagesChanged(list);
+      },
+      (err) => {
+        handleRtdbError('subscribeRoomChatMessages', err);
+        onMessagesChanged([]);
+      },
+    );
+  } catch (err) {
+    handleRtdbError('subscribeRoomChatMessages_init', err);
+    onMessagesChanged([]);
+    return () => undefined;
+  }
+}
+
+/**
+ * Sincroniza estado da Cabine de DJ da sala no Firebase RTDB.
+ */
+export async function publishRoomDjTrackRtdb(
+  roomId: RoomId,
+  track: RoomDjTrack | null,
+): Promise<void> {
+  const db = getSafeRtdb();
+  if (!db || !roomId) return;
+  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  const djRef = ref(db, `nocturne_rooms/${safeRoom}/djTrack`);
+  try {
+    if (!track) {
+      await remove(djRef);
+      return;
+    }
+    await set(djRef, stripUndefinedDeep(track));
+  } catch (err) {
+    handleRtdbError('publishRoomDjTrackRtdb', err);
+  }
+}
+
+export function subscribeRoomDjTrackRtdb(
+  roomId: RoomId,
+  onTrackChanged: (track: RoomDjTrack | null) => void,
+): Unsubscribe {
+  const db = getSafeRtdb();
+  if (!db || !roomId) return () => undefined;
+  const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
+  const djRef = ref(db, `nocturne_rooms/${safeRoom}/djTrack`);
+  try {
+    return onValue(
+      djRef,
+      (snap) => {
+        const val = snap.val() as RoomDjTrack | null;
+        if (!val || !val.videoId || val.isPlaying === false) {
+          onTrackChanged(null);
+          return;
+        }
+        onTrackChanged(val);
+      },
+      (err) => {
+        handleRtdbError('subscribeRoomDjTrackRtdb', err);
+      },
+    );
+  } catch {
+    return () => undefined;
+  }
+}
+
+/**
+ * Sincroniza salas personalizadas criadas por jogadores no Firebase RTDB.
+ */
+export async function publishCustomRoomRtdb(room: RoomDef): Promise<void> {
+  const db = getSafeRtdb();
+  if (!db || !room?.id) return;
+  const safeRoom = sanitizeRtdbKey(room.id, `room_${Date.now()}`);
+  try {
+    await set(ref(db, `nocturne_custom_rooms/${safeRoom}`), stripUndefinedDeep(room));
+  } catch (err) {
+    handleRtdbError('publishCustomRoomRtdb', err);
+  }
+}
+
+export async function removeCustomRoomRtdb(roomId: RoomId): Promise<void> {
+  const db = getSafeRtdb();
+  if (!db || !roomId) return;
+  const safeRoom = sanitizeRtdbKey(roomId, 'room');
+  try {
+    await remove(ref(db, `nocturne_custom_rooms/${safeRoom}`));
+    await remove(ref(db, `nocturne_rooms/${safeRoom}`));
+  } catch (err) {
+    handleRtdbError('removeCustomRoomRtdb', err);
+  }
+}
+
+export function subscribeCustomRoomsRtdb(
+  onRoomsChanged: (rooms: RoomDef[]) => void,
+): Unsubscribe {
+  const db = getSafeRtdb();
+  if (!db) return () => undefined;
+  try {
+    return onValue(
+      ref(db, 'nocturne_custom_rooms'),
+      (snap) => {
+        const val = snap.val() as Record<string, RoomDef> | null;
+        if (!val || typeof val !== 'object') {
+          onRoomsChanged([]);
+          return;
+        }
+        const list = Object.values(val).filter(
+          (r): r is RoomDef => Boolean(r && typeof r === 'object' && r.id && r.name),
+        );
+        onRoomsChanged(list);
+      },
+      (err) => {
+        handleRtdbError('subscribeCustomRoomsRtdb', err);
+      },
+    );
+  } catch {
+    return () => undefined;
+  }
+}

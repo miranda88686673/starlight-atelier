@@ -15,7 +15,12 @@ import {
   type AvatarRigMetrics,
 } from './avatar3d';
 import type { LoadedAvatarGLTFResult } from './gltfAvatarLoader';
-import { createFashionMaterial, disposeObject3D, getGraphicTeeTexture } from './studioEngine';
+import {
+  createFashionMaterial,
+  disposeObject3D,
+  getForgedDarkIronTextures,
+  getGraphicTeeTexture,
+} from './studioEngine';
 import { getEquippedAccessoriesList } from '../utils/storage';
 
 function createHairMaterial(item: ClothingItem): THREE.MeshPhysicalMaterial {
@@ -922,6 +927,541 @@ function createSculptedSoleGeometry(width = 0.092, length = 0.21, thickness = 0.
   return geo;
 }
 
+function pushTriNonIndexed(
+  positions: number[],
+  uvs: number[],
+  a: [number, number, number],
+  b: [number, number, number],
+  c: [number, number, number],
+  uva: [number, number] = [0, 0],
+  uvb: [number, number] = [1, 0],
+  uvc: [number, number] = [0.5, 1]
+): void {
+  positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  uvs.push(uva[0], uva[1], uvb[0], uvb[1], uvc[0], uvc[1]);
+}
+
+/** Cria uma ponta gótica 3D facetada com nervura central vertical e face interna sólida */
+function createDarkFantasySpikeGeometry(
+  R: number,
+  spikeHeight: number,
+  halfSpan: number
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+
+  const yWing = R * 0.135;
+  const yRidge = spikeHeight * 0.25;
+
+  const vCenterBot: [number, number, number] = [0, 0, R * 0.026];
+  const vFrontRidge: [number, number, number] = [0, yRidge, R * 0.064];
+  const vTip: [number, number, number] = [0, spikeHeight, R * 0.014];
+  const vRightWing: [number, number, number] = [halfSpan, yWing, -R * 0.004];
+  const vLeftWing: [number, number, number] = [-halfSpan, yWing, -R * 0.004];
+  const vBackBot: [number, number, number] = [0, R * 0.032, -R * 0.034];
+  const vBackRidge: [number, number, number] = [0, yRidge, -R * 0.04];
+
+  const uvOf = (v: [number, number, number]): [number, number] => [
+    v[0] / (2 * halfSpan) + 0.5,
+    Math.max(0, Math.min(1, v[1] / spikeHeight)),
+  ];
+
+  // Faces frontais chanfradas (esquerda/direita da nervura central)
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vCenterBot,
+    vRightWing,
+    vFrontRidge,
+    uvOf(vCenterBot),
+    uvOf(vRightWing),
+    uvOf(vFrontRidge)
+  );
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vFrontRidge,
+    vRightWing,
+    vTip,
+    uvOf(vFrontRidge),
+    uvOf(vRightWing),
+    uvOf(vTip)
+  );
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vCenterBot,
+    vFrontRidge,
+    vLeftWing,
+    uvOf(vCenterBot),
+    uvOf(vFrontRidge),
+    uvOf(vLeftWing)
+  );
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vFrontRidge,
+    vTip,
+    vLeftWing,
+    uvOf(vFrontRidge),
+    uvOf(vTip),
+    uvOf(vLeftWing)
+  );
+
+  // Faces internas traseiras para volume 3D fechado
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vBackBot,
+    vBackRidge,
+    vRightWing,
+    uvOf(vBackBot),
+    uvOf(vBackRidge),
+    uvOf(vRightWing)
+  );
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vBackRidge,
+    vTip,
+    vRightWing,
+    uvOf(vBackRidge),
+    uvOf(vTip),
+    uvOf(vRightWing)
+  );
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vBackBot,
+    vLeftWing,
+    vBackRidge,
+    uvOf(vBackBot),
+    uvOf(vLeftWing),
+    uvOf(vBackRidge)
+  );
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vBackRidge,
+    vLeftWing,
+    vTip,
+    uvOf(vBackRidge),
+    uvOf(vLeftWing),
+    uvOf(vTip)
+  );
+
+  // Fechamento inferior da ponta
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vCenterBot,
+    vBackBot,
+    vRightWing,
+    uvOf(vCenterBot),
+    uvOf(vBackBot),
+    uvOf(vRightWing)
+  );
+  pushTriNonIndexed(
+    positions,
+    uvs,
+    vCenterBot,
+    vLeftWing,
+    vBackBot,
+    uvOf(vCenterBot),
+    uvOf(vLeftWing),
+    uvOf(vBackBot)
+  );
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Cria rubi vermelho facetado em forma de diamante (mesa central + biséis em losango) */
+function createFacetedDiamondRubyGeometry(
+  halfW: number,
+  halfH: number,
+  depth: number
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+
+  const zGirdle = depth * 0.24;
+  const bT: [number, number, number] = [0, halfH * 1.03, 0];
+  const bR: [number, number, number] = [halfW * 1.03, 0, 0];
+  const bB: [number, number, number] = [0, -halfH * 1.03, 0];
+  const bL: [number, number, number] = [-halfW * 1.03, 0, 0];
+
+  const gT: [number, number, number] = [0, halfH, zGirdle];
+  const gR: [number, number, number] = [halfW, 0, zGirdle];
+  const gB: [number, number, number] = [0, -halfH, zGirdle];
+  const gL: [number, number, number] = [-halfW, 0, zGirdle];
+
+  const tScale = 0.48;
+  const tT: [number, number, number] = [0, halfH * tScale, depth];
+  const tR: [number, number, number] = [halfW * tScale, 0, depth];
+  const tB: [number, number, number] = [0, -halfH * tScale, depth];
+  const tL: [number, number, number] = [-halfW * tScale, 0, depth];
+
+  // Mesa frontal em diamante (2 triângulos)
+  pushTriNonIndexed(positions, uvs, tT, tL, tB);
+  pushTriNonIndexed(positions, uvs, tT, tB, tR);
+
+  // 4 biséis trapezoidais da coroa do rubi
+  const quads: Array<[[number, number, number], [number, number, number], [number, number, number], [number, number, number]]> = [
+    [gT, gR, tR, tT],
+    [gR, gB, tB, tR],
+    [gB, gL, tL, tB],
+    [gL, gT, tT, tL],
+  ];
+  for (const [q0, q1, q2, q3] of quads) {
+    pushTriNonIndexed(positions, uvs, q0, q3, q2);
+    pushTriNonIndexed(positions, uvs, q0, q2, q1);
+  }
+
+  // Laterais do cinturão até a base
+  const skirt: Array<[[number, number, number], [number, number, number], [number, number, number], [number, number, number]]> = [
+    [bT, bR, gR, gT],
+    [bR, bB, gB, gR],
+    [bB, bL, gL, gB],
+    [bL, bT, gT, gL],
+  ];
+  for (const [s0, s1, s2, s3] of skirt) {
+    pushTriNonIndexed(positions, uvs, s0, s3, s2);
+    pushTriNonIndexed(positions, uvs, s0, s2, s1);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Cria barra metálica chanfrada conectando dois pontos 3D com destaque sutil de desgaste na borda */
+function createWornLatticeBarMesh(
+  p1: THREE.Vector3,
+  p2: THREE.Vector3,
+  barW: number,
+  barD: number,
+  ironMat: THREE.Material,
+  edgeWearMat: THREE.Material
+): THREE.Group {
+  const barGroup = new THREE.Group();
+  const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+  const delta = new THREE.Vector3().subVectors(p2, p1);
+  const len = delta.length();
+  const dir = delta.clone().normalize();
+  const out = new THREE.Vector3(mid.x, 0, mid.z).normalize();
+  const side = new THREE.Vector3().crossVectors(dir, out).normalize();
+  const orthoOut = new THREE.Vector3().crossVectors(side, dir).normalize();
+
+  const basis = new THREE.Matrix4().makeBasis(side, dir, orthoOut);
+  barGroup.position.copy(mid);
+  barGroup.quaternion.setFromRotationMatrix(basis);
+
+  const core = new THREE.Mesh(new THREE.BoxGeometry(barW, len, barD), ironMat);
+  core.castShadow = true;
+  core.receiveShadow = true;
+  barGroup.add(core);
+
+  const edgeRidge = new THREE.Mesh(
+    new THREE.BoxGeometry(barW * 0.44, len * 0.98, barD * 0.34),
+    edgeWearMat
+  );
+  edgeRidge.position.z = barD * 0.44;
+  barGroup.add(edgeRidge);
+
+  return barGroup;
+}
+
+/**
+ * Constrói a Coroa Negra Diamantes Vermelhos em estética de fantasia sombria:
+ * pontas altas afiadas e facetadas, faixa inferior com hachura cruzada angular,
+ * faixa interna com pregos metálicos redondos centrados e rubis vermelhos em diamante.
+ */
+function buildDarkFantasyDiamondCrown(baseRadius: number): THREE.Group {
+  const crown = new THREE.Group();
+  const R = baseRadius;
+  const N = 8;
+  const angleOffset = Math.PI / 2; // Ponta principal frontal alinhada em +Z
+
+  const ironTex = getForgedDarkIronTextures();
+
+  // Material base: ferro/aço escuro e desgastado (metalness: 0.85, roughness: 0.35)
+  const forgedIronMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#3b404a'),
+    map: ironTex.map,
+    bumpMap: ironTex.bumpMap,
+    bumpScale: 0.0045,
+    metalness: 0.85,
+    roughness: 0.35,
+    side: THREE.DoubleSide,
+  });
+
+  // Ferro mais escuro para faixa interna recuada (contraste de profundidade)
+  const recessedIronMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#252931'),
+    map: ironTex.map,
+    bumpMap: ironTex.bumpMap,
+    bumpScale: 0.0035,
+    metalness: 0.85,
+    roughness: 0.38,
+    side: THREE.DoubleSide,
+  });
+
+  // Desgaste sutil nas bordas, biséis e pregos metálicos
+  const edgeWearMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#778090'),
+    map: ironTex.map,
+    bumpMap: ironTex.bumpMap,
+    bumpScale: 0.0022,
+    metalness: 0.85,
+    roughness: 0.35,
+  });
+
+  // Rubis vermelhos facetados em diamante com leve brilho emissivo (#ff0033, 0.4)
+  const rubyMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#c80a2e'),
+    emissive: new THREE.Color('#ff0033'),
+    emissiveIntensity: 0.4,
+    roughness: 0.09,
+    metalness: 0.12,
+    clearcoat: 1,
+    clearcoatRoughness: 0.05,
+    reflectivity: 1,
+    flatShading: true,
+  });
+
+  const ringPoint = (angle: number, radius: number, y: number): THREE.Vector3 =>
+    new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+
+  // 1. Aro inferior sólido chanfrado (borda inferior da coroa)
+  const bottomRimProfile = [
+    new THREE.Vector2(R * 0.915, 0),
+    new THREE.Vector2(R * 1.025, 0),
+    new THREE.Vector2(R * 1.032, R * 0.025),
+    new THREE.Vector2(R * 1.015, R * 0.056),
+    new THREE.Vector2(R * 0.915, R * 0.056),
+    new THREE.Vector2(R * 0.915, 0),
+  ];
+  const bottomRim = new THREE.Mesh(new THREE.LatheGeometry(bottomRimProfile, 48), forgedIronMat);
+  bottomRim.castShadow = true;
+  bottomRim.receiveShadow = true;
+  crown.add(bottomRim);
+
+  // Fio sutil de desgaste metálico na borda inferior externa
+  const bottomEdgeHighlight = new THREE.Mesh(
+    new THREE.TorusGeometry(R * 1.028, R * 0.011, 8, 48),
+    edgeWearMat
+  );
+  bottomEdgeHighlight.rotation.x = Math.PI / 2;
+  bottomEdgeHighlight.position.y = R * 0.026;
+  crown.add(bottomEdgeHighlight);
+
+  // 2. Faixa horizontal interna recuada (suporte para os pregos redondos)
+  const strapProfile = [
+    new THREE.Vector2(R * 0.905, R * 0.14),
+    new THREE.Vector2(R * 0.968, R * 0.14),
+    new THREE.Vector2(R * 0.972, R * 0.165),
+    new THREE.Vector2(R * 0.952, R * 0.172),
+    new THREE.Vector2(R * 0.952, R * 0.305),
+    new THREE.Vector2(R * 0.972, R * 0.312),
+    new THREE.Vector2(R * 0.968, R * 0.335),
+    new THREE.Vector2(R * 0.905, R * 0.335),
+    new THREE.Vector2(R * 0.905, R * 0.14),
+  ];
+  const innerStrap = new THREE.Mesh(new THREE.LatheGeometry(strapProfile, 48), recessedIronMat);
+  innerStrap.castShadow = true;
+  innerStrap.receiveShadow = true;
+  crown.add(innerStrap);
+
+  // 3. Geometrias compartilhadas para montagens de diamante, rubis e pregos
+  const bezelOuterW = R * 0.128;
+  const bezelOuterH = R * 0.172;
+  const bezelShape = new THREE.Shape();
+  bezelShape.moveTo(0, bezelOuterH);
+  bezelShape.lineTo(bezelOuterW, 0);
+  bezelShape.lineTo(0, -bezelOuterH);
+  bezelShape.lineTo(-bezelOuterW, 0);
+  bezelShape.closePath();
+
+  const bezelHole = new THREE.Path();
+  bezelHole.moveTo(0, bezelOuterH * 0.62);
+  bezelHole.lineTo(bezelOuterW * 0.62, 0);
+  bezelHole.lineTo(0, -bezelOuterH * 0.62);
+  bezelHole.lineTo(-bezelOuterW * 0.62, 0);
+  bezelHole.closePath();
+  bezelShape.holes.push(bezelHole);
+
+  const bezelGeo = new THREE.ExtrudeGeometry(bezelShape, {
+    depth: R * 0.044,
+    bevelEnabled: true,
+    bevelThickness: R * 0.012,
+    bevelSize: R * 0.011,
+    bevelSegments: 2,
+  });
+  bezelGeo.center();
+
+  // Aro interno desgastado do engaste de diamante
+  const rimFrameShape = new THREE.Shape();
+  rimFrameShape.moveTo(0, bezelOuterH * 0.78);
+  rimFrameShape.lineTo(bezelOuterW * 0.78, 0);
+  rimFrameShape.lineTo(0, -bezelOuterH * 0.78);
+  rimFrameShape.lineTo(-bezelOuterW * 0.78, 0);
+  rimFrameShape.closePath();
+
+  const rimFrameHole = new THREE.Path();
+  rimFrameHole.moveTo(0, bezelOuterH * 0.58);
+  rimFrameHole.lineTo(bezelOuterW * 0.58, 0);
+  rimFrameHole.lineTo(0, -bezelOuterH * 0.58);
+  rimFrameHole.lineTo(-bezelOuterW * 0.58, 0);
+  rimFrameHole.closePath();
+  rimFrameShape.holes.push(rimFrameHole);
+
+  const bezelEdgeGeo = new THREE.ExtrudeGeometry(rimFrameShape, {
+    depth: R * 0.016,
+    bevelEnabled: true,
+    bevelThickness: R * 0.005,
+    bevelSize: R * 0.004,
+    bevelSegments: 1,
+  });
+  bezelEdgeGeo.center();
+
+  const bezelBackShape = new THREE.Shape();
+  bezelBackShape.moveTo(0, bezelOuterH * 0.7);
+  bezelBackShape.lineTo(bezelOuterW * 0.7, 0);
+  bezelBackShape.lineTo(0, -bezelOuterH * 0.7);
+  bezelBackShape.lineTo(-bezelOuterW * 0.7, 0);
+  bezelBackShape.closePath();
+  const bezelBackGeo = new THREE.ExtrudeGeometry(bezelBackShape, {
+    depth: R * 0.014,
+    bevelEnabled: false,
+  });
+  bezelBackGeo.center();
+
+  const rubyGeo = createFacetedDiamondRubyGeometry(
+    bezelOuterW * 0.62,
+    bezelOuterH * 0.62,
+    R * 0.052
+  );
+
+  const rivetCollarGeo = new THREE.CylinderGeometry(R * 0.036, R * 0.041, R * 0.018, 16);
+  rivetCollarGeo.rotateX(Math.PI / 2);
+  const rivetDomeGeo = new THREE.SphereGeometry(
+    R * 0.032,
+    14,
+    10,
+    0,
+    Math.PI * 2,
+    0,
+    Math.PI * 0.56
+  );
+  rivetDomeGeo.rotateX(Math.PI / 2);
+
+  // Geometrias das pontas altas (alternância dramática entre cardeais e intermediárias)
+  const halfSpikeSpan = R * Math.sin(Math.PI / N) * 1.03;
+  const tallSpikeGeo = createDarkFantasySpikeGeometry(R, R * 0.78, halfSpikeSpan);
+  const midSpikeGeo = createDarkFantasySpikeGeometry(R, R * 0.63, halfSpikeSpan);
+
+  // 4. Montagem dos 8 segmentos ao redor da circunferência
+  const step = (Math.PI * 2) / N;
+  const barW = R * 0.044;
+  const barD = R * 0.042;
+
+  for (let i = 0; i < N; i++) {
+    const a = angleOffset + i * step;
+    const aNext = angleOffset + (i + 1) * step;
+    const v = a + step * 0.5; // Ângulo médio do vale entre pontas (onde ficam os pregos)
+    const rotY = Math.PI / 2 - a;
+
+    // 4A. Ponta alta afiada e facetada
+    const spikeMesh = new THREE.Mesh(i % 2 === 0 ? tallSpikeGeo : midSpikeGeo, forgedIronMat);
+    spikeMesh.position.set(Math.cos(a) * R * 0.99, R * 0.4, Math.sin(a) * R * 0.99);
+    spikeMesh.rotation.set(0.16, rotY, 0, 'YXZ'); // Inclinação sutil para fora
+    spikeMesh.castShadow = true;
+    spikeMesh.receiveShadow = true;
+    crown.add(spikeMesh);
+
+    // Realce metálico sutil na nervura central frontal da ponta
+    const spikeH = i % 2 === 0 ? R * 0.78 : R * 0.63;
+    const spineEdge = new THREE.Mesh(
+      new THREE.CylinderGeometry(R * 0.004, R * 0.012, spikeH * 0.78, 6),
+      edgeWearMat
+    );
+    spineEdge.position.set(0, spikeH * 0.54, R * 0.042);
+    spineEdge.rotation.x = -0.062;
+    spikeMesh.add(spineEdge);
+
+    // 4B. Engaste em diamante + rubi vermelho facetado na borda inferior
+    const mountGroup = new THREE.Group();
+    mountGroup.position.set(Math.cos(a) * R * 1.015, R * 0.228, Math.sin(a) * R * 1.015);
+    mountGroup.rotation.set(0.05, rotY, 0, 'YXZ');
+
+    const bezelMesh = new THREE.Mesh(bezelGeo, forgedIronMat);
+    bezelMesh.castShadow = true;
+    bezelMesh.receiveShadow = true;
+    mountGroup.add(bezelMesh);
+
+    const bezelEdgeMesh = new THREE.Mesh(bezelEdgeGeo, edgeWearMat);
+    bezelEdgeMesh.position.z = R * 0.022;
+    mountGroup.add(bezelEdgeMesh);
+
+    const bezelBackMesh = new THREE.Mesh(bezelBackGeo, recessedIronMat);
+    bezelBackMesh.position.z = -R * 0.018;
+    mountGroup.add(bezelBackMesh);
+
+    const rubyMesh = new THREE.Mesh(rubyGeo, rubyMat);
+    rubyMesh.position.z = R * 0.006;
+    mountGroup.add(rubyMesh);
+
+    crown.add(mountGroup);
+
+    // 4C. Prego metálico redondo centrado na faixa interna entre os engastes de diamante
+    const rivetGroup = new THREE.Group();
+    rivetGroup.position.set(Math.cos(v) * R * 0.958, R * 0.238, Math.sin(v) * R * 0.958);
+    rivetGroup.rotation.set(0, Math.PI / 2 - v, 0, 'YXZ');
+
+    const collar = new THREE.Mesh(rivetCollarGeo, forgedIronMat);
+    const dome = new THREE.Mesh(rivetDomeGeo, edgeWearMat);
+    dome.position.z = R * 0.006;
+    rivetGroup.add(collar, dome);
+    crown.add(rivetGroup);
+
+    // 4D. Estrutura de hachura cruzada angular na faixa inferior (conectando engastes, aro e pontas)
+    const pBezelTop = ringPoint(a, R * 1.005, R * 0.395);
+    const pBezelRight = ringPoint(a + 0.125, R * 1.005, R * 0.232);
+    const pNextBezelLeft = ringPoint(aNext - 0.125, R * 1.005, R * 0.232);
+    const pNextBezelTop = ringPoint(aNext, R * 1.005, R * 0.395);
+    const pValleyApex = ringPoint(v, R * 1.005, R * 0.515);
+    const pValleyMid = ringPoint(v, R * 1.01, R * 0.425);
+    const pRimLeft = ringPoint(a + 0.145, R * 1.015, R * 0.045);
+    const pRimRight = ringPoint(aNext - 0.145, R * 1.015, R * 0.045);
+
+    // Arco angular principal em "∧" sobre o prego metálico
+    crown.add(
+      createWornLatticeBarMesh(pBezelRight, pValleyMid, barW, barD, forgedIronMat, edgeWearMat),
+      createWornLatticeBarMesh(pValleyMid, pNextBezelLeft, barW, barD, forgedIronMat, edgeWearMat)
+    );
+
+    // Barras cruzadas diagonais superiores ligando o topo dos diamantes ao vale das pontas ("X")
+    crown.add(
+      createWornLatticeBarMesh(pBezelTop, pValleyApex, barW * 0.88, barD * 0.9, forgedIronMat, edgeWearMat),
+      createWornLatticeBarMesh(pValleyApex, pNextBezelTop, barW * 0.88, barD * 0.9, forgedIronMat, edgeWearMat)
+    );
+
+    // Escoras inferiores inclinadas ancorando os lados dos diamantes ao aro inferior
+    crown.add(
+      createWornLatticeBarMesh(pBezelRight, pRimLeft, barW * 0.78, barD * 0.85, forgedIronMat, edgeWearMat),
+      createWornLatticeBarMesh(pNextBezelLeft, pRimRight, barW * 0.78, barD * 0.85, forgedIronMat, edgeWearMat)
+    );
+  }
+
+  return crown;
+}
+
 /** Cria uma coroa real esculpida com arcos, florões chanfrados e gemas multifacetadas */
 function buildOrnateCrownGroup(
   item: ClothingItem,
@@ -929,40 +1469,25 @@ function buildOrnateCrownGroup(
   trimMat: THREE.Material,
   baseRadius: number
 ): THREE.Group {
-  const crown = new THREE.Group();
   const idLower = (item.id || '').toLowerCase();
   const isBlackRedDiamond =
     idLower.includes('negra') || idLower.includes('diamantes');
-  const yearVariant = isBlackRedDiamond
+
+  if (isBlackRedDiamond) {
+    return buildDarkFantasyDiamondCrown(baseRadius);
+  }
+
+  const crown = new THREE.Group();
+  const yearVariant = idLower.includes('2026')
     ? 4
-    : idLower.includes('2026')
-      ? 4
-      : idLower.includes('2025')
-        ? 3
-        : idLower.includes('2024')
-          ? 2
-          : 1;
+    : idLower.includes('2025')
+      ? 3
+      : idLower.includes('2024')
+        ? 2
+        : 1;
 
-  const frameMat: THREE.Material = isBlackRedDiamond
-    ? new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#0C0C10'),
-        roughness: 0.18,
-        metalness: 0.88,
-        clearcoat: 0.9,
-      })
-    : trimMat;
-
-  const gemMat: THREE.Material = isBlackRedDiamond
-    ? new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#EF4444'),
-        emissive: new THREE.Color('#B91C1C'),
-        emissiveIntensity: 0.72,
-        roughness: 0.05,
-        metalness: 0.12,
-        clearcoat: 1,
-        reflectivity: 1,
-      })
-    : mat;
+  const frameMat: THREE.Material = trimMat;
+  const gemMat: THREE.Material = mat;
 
   // Anel principal chanfrado (base dupla)
   const band = new THREE.Mesh(new THREE.TorusGeometry(baseRadius, baseRadius * 0.13, 12, 32), frameMat);
@@ -980,10 +1505,10 @@ function buildOrnateCrownGroup(
 
   // Forro interno de veludo real
   const velvetMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(isBlackRedDiamond ? '#18050A' : item.secondaryColor || '#6D1431'),
+    color: new THREE.Color(item.secondaryColor || '#6D1431'),
     roughness: 0.85,
     sheen: 1,
-    sheenColor: new THREE.Color(isBlackRedDiamond ? '#EF4444' : item.accentColor || '#FDE68A'),
+    sheenColor: new THREE.Color(item.accentColor || '#FDE68A'),
   });
   const velvetCap = new THREE.Mesh(
     new THREE.SphereGeometry(baseRadius * 0.84, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.45),
@@ -993,7 +1518,7 @@ function buildOrnateCrownGroup(
   crown.add(velvetCap);
 
   // Florões / pontas chanfradas em extrusão ao redor da coroa
-  const spireCount = isBlackRedDiamond ? 8 : 6 + (yearVariant % 3) * 2;
+  const spireCount = 6 + (yearVariant % 3) * 2;
   const spireShape = new THREE.Shape();
   spireShape.moveTo(-baseRadius * 0.12, 0);
   spireShape.lineTo(0, baseRadius * (0.48 + yearVariant * 0.04));
@@ -1027,9 +1552,6 @@ function buildOrnateCrownGroup(
       new THREE.OctahedronGeometry(baseRadius * (isMajor ? 0.135 : 0.095), 0),
       gemMat
     );
-    if (isBlackRedDiamond) {
-      gem.scale.set(0.95, 1.25, 0.95);
-    }
     gem.position.set(
       Math.cos(a) * baseRadius * 1.03,
       baseRadius * (isMajor ? 0.58 : 0.09),
@@ -1051,12 +1573,9 @@ function buildOrnateCrownGroup(
       crown.add(arch);
     }
     const apexOrb = new THREE.Mesh(
-      new THREE.OctahedronGeometry(baseRadius * 0.21, isBlackRedDiamond ? 0 : 1),
+      new THREE.OctahedronGeometry(baseRadius * 0.21, 1),
       gemMat
     );
-    if (isBlackRedDiamond) {
-      apexOrb.scale.set(0.9, 1.35, 0.9);
-    }
     apexOrb.position.y = baseRadius * 1.18;
     crown.add(apexOrb);
   }

@@ -13,6 +13,7 @@ import {
   subscribeRoomMessagesFromFirestore,
 } from '../firebase';
 import { normalizeUsername } from '../utils/storage';
+import { isBackendApiAvailable } from '../utils/apiClient';
 import { ProfileAvatar } from './ProfileAvatar';
 import { StaffRoleBadge, VipBadge } from './StaffDirectory';
 
@@ -268,12 +269,23 @@ export const ChatBox: React.FC<ChatBoxProps> = ({
 
         setVoiceStatus('transcribing');
         try {
+          if (!isBackendApiAvailable()) {
+            setWarning('Transcrição de áudio por microfone requer servidor backend ativo. Use o campo de texto para conversar!');
+            setVoiceStatus('idle');
+            return;
+          }
           const audioBase64 = await blobToBase64(audioBlob);
           const response = await fetch('/api/audio/transcribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ audioBase64, mimeType }),
           });
+          const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+          if (!contentType.includes('application/json')) {
+            setWarning('Transcrição de voz indisponível no modo estático. Digite sua mensagem no chat.');
+            setVoiceStatus('idle');
+            return;
+          }
           const payload = (await response.json()) as {
             ok?: boolean;
             text?: string;

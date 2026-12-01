@@ -16,7 +16,7 @@ import {
   emitRoomPresenceUpsert,
   emitStatePatchToServer,
 } from '../core/state/socketBridge';
-import { normalizeUsername } from './storage';
+import { isHiredBotAccountId, normalizeUsername } from './storage';
 
 export const ROOMS_STORAGE_KEY = 'starlight_atelier_rooms_v1';
 const CHANNEL_NAME = 'starlight_atelier_realtime_v1';
@@ -238,11 +238,15 @@ export function readRoomsSnapshot(): SharedRoomsSnapshot {
 
     Object.values(sourcePresences).forEach((entry) => {
       if (!entry || !entry.clientId) return;
-      if (
-        entry.isBot ||
-        entry.clientId.startsWith('npc_') ||
-        entry.clientId.startsWith('bot_live_')
-      ) {
+      if (entry.clientId.startsWith('npc_')) {
+        return;
+      }
+      if (entry.clientId.startsWith('bot_live_')) {
+        const botAccountId = entry.clientId.slice('bot_live_'.length);
+        if (!isHiredBotAccountId(botAccountId)) {
+          return;
+        }
+      } else if (entry.isBot) {
         return;
       }
       if (now - entry.lastSeen < PRESENCE_TTL_MS) {

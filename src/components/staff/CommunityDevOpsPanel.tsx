@@ -9,6 +9,7 @@ import {
   MessageSquareText,
   RefreshCw,
   Send,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -19,6 +20,12 @@ import type {
 import { useGlobalState } from '../../core/state/GlobalStateManager';
 import { resolveCoreStaffRole } from '../../core/security/RoleGuard';
 import { resilientApiRequest } from '../../utils/apiClient';
+import {
+  findBestBotForTicket,
+  replyTicketWithHiredBot,
+} from '../../utils/botAiClient';
+import { loadAccounts, loadPlayerProgress } from '../../utils/storage';
+import { TicketMessageBubble } from '../TicketMessageBubble';
 
 interface CommunityDevOpsPanelProps {
   currentUser: UserAccount;
@@ -69,6 +76,27 @@ export const CommunityDevOpsPanel: React.FC<CommunityDevOpsPanelProps> = ({
   };
   const actorName = currentUser.displayName || currentUser.username || 'Community Manager';
 
+  const actorProgress = useMemo(
+    () => loadPlayerProgress(currentUser.id, currentUser.avatarGender),
+    [currentUser.id, currentUser.avatarGender],
+  );
+  const actorAvatarUrl =
+    currentUser.profilePic || actorProgress.profilePic || actorProgress.customAvatarUrl;
+
+  const hiredBots = useMemo(
+    () =>
+      loadAccounts().filter(
+        (a) =>
+          a.isBot &&
+          a.id.startsWith('acc_hired_bot_') &&
+          a.botActive !== false,
+      ),
+    [supportTickets],
+  );
+  const [selectedBotIdByTicket, setSelectedBotIdByTicket] = useState<
+    Record<string, string>
+  >({});
+
   const openTicketCount = useMemo(
     () => supportTickets.filter((t) => t.status === 'open').length,
     [supportTickets],
@@ -93,24 +121,26 @@ export const CommunityDevOpsPanel: React.FC<CommunityDevOpsPanelProps> = ({
     if (!text || busy) return;
     setBusy(true);
     try {
+      const payload = {
+        text,
+        senderName: actorName,
+        senderRole: (role === 'admin' ? 'admin' : 'cm') as 'admin' | 'cm',
+        senderAccountId: currentUser.id,
+        senderUsername: currentUser.username,
+        senderStaffTier: currentUser.staffRoleTier,
+        senderAvatarUrl: actorAvatarUrl,
+        actorId: currentUser.id,
+      };
       const data = await resilientApiRequest<{ ok?: boolean; error?: string }>(
         `/api/support/tickets/${encodeURIComponent(ticket.id)}/reply`,
         {
           method: 'POST',
           headers: staffHeaders,
-          body: {
-            text,
-            senderName: actorName,
-            senderRole: role === 'admin' ? 'admin' : 'cm',
-            actorId: currentUser.id,
-          },
+          body: payload,
           socketEvent: 'support:reply_ticket',
           socketPayload: {
             ticketId: ticket.id,
-            text,
-            senderName: actorName,
-            senderRole: role === 'admin' ? 'admin' : 'cm',
-            actorId: currentUser.id,
+            ...payload,
           },
         },
       );
@@ -130,6 +160,35 @@ export const CommunityDevOpsPanel: React.FC<CommunityDevOpsPanelProps> = ({
     }
   };
 
+  const handleReplyWithHiredBot = async (ticket: SupportTicket) => {
+    if (busy || hiredBots.length === 0) return;
+    const chosenId =
+      selectedBotIdByTicket[ticket.id] ||
+      findBestBotForTicket(ticket, hiredBots)?.id ||
+      hiredBots[0]?.id;
+    const bot = hiredBots.find((b) => b.id === chosenId) ?? hiredBots[0];
+    if (!bot) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await replyTicketWithHiredBot({
+        ticket,
+        bot,
+        actor: currentUser,
+      });
+      if (res.ok) {
+        setFeedback(
+          `Resposta gerada com Gemini e enviada por ${bot.displayName} no Ticket #${ticket.id.slice(-8)}.`,
+        );
+        await refreshSupportTickets();
+      } else {
+        setFeedback(res.error);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleResolveTicket = async (ticket: SupportTicket) => {
     if (busy) return;
     setBusy(true);
@@ -144,6 +203,10 @@ export const CommunityDevOpsPanel: React.FC<CommunityDevOpsPanelProps> = ({
             replyText: optionalReply || undefined,
             status: 'resolved',
             cmUsername: actorName,
+            senderAccountId: currentUser.id,
+            senderUsername: currentUser.username,
+            senderStaffTier: currentUser.staffRoleTier,
+            senderAvatarUrl: actorAvatarUrl,
           },
         },
       );
@@ -445,35 +508,14 @@ export const CommunityDevOpsPanel: React.FC<CommunityDevOpsPanelProps> = ({
                       </span>
                     </div>
 
-                    <div className="mt-3 max-h-52 overflow-y-auto space-y-2 p-3 rounded-lg bg-white border border-[#EFEAE3]">
-                      {ticket.messages.map((m) => {
-                        const isPlayer = m.senderRole === 'player';
-                        return (
-                          <div
-                            key={m.id}
-                            className={`flex flex-col ${isPlayer ? 'items-start' : 'items-end'}`}
-                          >
-                            <span className="text-[10px] font-semibold text-[#6B645D] mb-0.5">
-                              {m.senderName} ·{' '}
-                              {new Date(m.createdAt).toLocaleString('pt-BR', {
-                                day: '2-digit',
-                                month: '2-digit',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
-                            <div
-                              className={`max-w-[85%] px-3 py-1.5 rounded-xl text-xs ${
-                                isPlayer
-                                  ? 'bg-[#FAF8F5] border border-[#E6E0D8] text-[#1C1917]'
-                                  : 'bg-[#0284C7] text-white'
-                              }`}
-                            >
-                              {m.text}
-                            </div>
-                          </div>
-                        );
-                      })}
+                    <div className="mt-3 max-h-60 overflow-y-auto space-y-3 p-3 rounded-lg bg-white border border-[#EFEAE3]">
+                      {ticket.messages.map((m) => (
+                        <TicketMessageBubble
+                          key={m.id}
+                          message={m}
+                          staffAlign="right"
+                        />
+                      ))}
                     </div>
 
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -498,6 +540,40 @@ export const CommunityDevOpsPanel: React.FC<CommunityDevOpsPanelProps> = ({
                         <Send className="w-3.5 h-3.5" />
                         Enviar Resposta
                       </button>
+                      {hiredBots.length > 0 && (
+                        <div className="inline-flex items-center gap-1.5">
+                          <select
+                            aria-label="Selecionar integrante contratado para responder com Gemini"
+                            value={
+                              selectedBotIdByTicket[ticket.id] ||
+                              findBestBotForTicket(ticket, hiredBots)?.id ||
+                              hiredBots[0]?.id
+                            }
+                            onChange={(e) =>
+                              setSelectedBotIdByTicket((prev) => ({
+                                ...prev,
+                                [ticket.id]: e.target.value,
+                              }))
+                            }
+                            className="px-2.5 py-2 text-xs bg-white border border-[#E6E0D8] rounded-lg"
+                          >
+                            {hiredBots.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.displayName}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleReplyWithHiredBot(ticket)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-orange-600 hover:bg-orange-700 disabled:opacity-50 rounded-lg cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            Responder com Gemini IA
+                          </button>
+                        </div>
+                      )}
                       {ticket.status !== 'resolved' && (
                         <button
                           type="button"

@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import { getDatabase, type Database } from 'firebase/database';
 import {
   collection,
   deleteDoc,
@@ -32,11 +33,71 @@ import type {
   UserRole,
 } from './types/game';
 
-const app = initializeApp(firebaseConfig);
+function pickEnv(key: string): string | undefined {
+  try {
+    const val = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.[key];
+    return typeof val === 'string' && val.trim() ? val.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isValidHttpUrl(raw?: string): raw is string {
+  if (!raw) return false;
+  if (raw.includes('MY_') || raw.includes('your-') || raw.includes('placeholder')) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const resolvedDatabaseUrl = (() => {
+  const fromEnv = pickEnv('VITE_FIREBASE_DATABASE_URL');
+  const fromConfig = (firebaseConfig as { databaseURL?: string }).databaseURL;
+  if (isValidHttpUrl(fromEnv)) return fromEnv;
+  if (isValidHttpUrl(fromConfig)) return fromConfig;
+  return undefined;
+})();
+
+const resolvedFirebaseConfig = {
+  ...firebaseConfig,
+  apiKey: pickEnv('VITE_FIREBASE_API_KEY') ?? firebaseConfig.apiKey,
+  authDomain: pickEnv('VITE_FIREBASE_AUTH_DOMAIN') ?? firebaseConfig.authDomain,
+  projectId: pickEnv('VITE_FIREBASE_PROJECT_ID') ?? firebaseConfig.projectId,
+  storageBucket: pickEnv('VITE_FIREBASE_STORAGE_BUCKET') ?? firebaseConfig.storageBucket,
+  messagingSenderId:
+    pickEnv('VITE_FIREBASE_MESSAGING_SENDER_ID') ?? firebaseConfig.messagingSenderId,
+  appId: pickEnv('VITE_FIREBASE_APP_ID') ?? firebaseConfig.appId,
+  ...(resolvedDatabaseUrl ? { databaseURL: resolvedDatabaseUrl } : {}),
+};
+
+const app = initializeApp(resolvedFirebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+let cachedRtdb: Database | null = null;
+let rtdbInitFailed = false;
+
+export function getRealtimeDatabaseUrl(): string | undefined {
+  return resolvedDatabaseUrl;
+}
+
+export function getRealtimeDatabase(): Database | null {
+  if (rtdbInitFailed || !resolvedDatabaseUrl) return null;
+  if (cachedRtdb) return cachedRtdb;
+  try {
+    cachedRtdb = getDatabase(app, resolvedDatabaseUrl);
+    return cachedRtdb;
+  } catch (err) {
+    rtdbInitFailed = true;
+    console.warn('[Realtime] Firebase RTDB indisponível, operando em modo local:', err);
+    return null;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -91,11 +152,14 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firebase offline — executando localmente.');
     }
   }
 }

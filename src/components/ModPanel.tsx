@@ -36,10 +36,12 @@ import type {
 import { useGlobalState } from '../core/state/GlobalStateManager';
 import { subscribeRemoteSync } from '../core/state/socketBridge';
 import { resolveCoreStaffRole } from '../core/security/RoleGuard';
-import { isPrimaryAdminAccount, normalizeUsername } from '../utils/storage';
+import { isPrimaryAdminAccount, normalizeUsername, toggleBotRoamRooms } from '../utils/storage';
 import { readRoomsSnapshot } from '../utils/realtime';
 import { resilientApiRequest } from '../utils/apiClient';
+import { triggerAutoTicketReplyIfAdminBotEnabled } from '../utils/botAiClient';
 import { StaffDirectory, type StaffBotEditorPayload } from './StaffDirectory';
+import { TicketMessageBubble } from './TicketMessageBubble';
 import { AdminMasterPanel } from './staff/AdminMasterPanel';
 import { CommunityDevOpsPanel } from './staff/CommunityDevOpsPanel';
 import { GithubVercelBridgePanel } from './staff/GithubVercelBridgePanel';
@@ -143,6 +145,7 @@ export const ModPanel: React.FC<ModPanelProps> = ({
   onToggleUserVip,
   onAssignStaffRole,
   onAssignAccountStaffRole,
+  onCreateStaffBot,
   onUpdateStaffProfile,
   onRemoveStaffMember,
   onCreateCustomClothing,
@@ -330,6 +333,9 @@ export const ModPanel: React.FC<ModPanelProps> = ({
           `Ticket #${data.ticket.id} criado e salvo! Você e o Community Manager podem visualizar todo o histórico.`,
         );
         await refreshSupportTickets();
+        void triggerAutoTicketReplyIfAdminBotEnabled(data.ticket).then(() =>
+          void refreshSupportTickets(),
+        );
       } else {
         setTicketFeedback(data.error || 'Falha ao enviar Ticket.');
       }
@@ -521,33 +527,14 @@ export const ModPanel: React.FC<ModPanelProps> = ({
                     </span>
                   </div>
 
-                  <div className="max-h-56 overflow-y-auto space-y-2 py-3 flex-1">
-                    {activeTicket.messages.map((m) => {
-                      const isPlayer = m.senderRole === 'player';
-                      return (
-                        <div
-                          key={m.id}
-                          className={`flex flex-col ${isPlayer ? 'items-end' : 'items-start'}`}
-                        >
-                          <span className="text-[10px] font-semibold text-[#6B645D] mb-0.5">
-                            {m.senderName} ·{' '}
-                            {new Date(m.createdAt).toLocaleTimeString('pt-BR', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                          <div
-                            className={`max-w-[85%] px-3 py-2 rounded-xl text-xs ${
-                              isPlayer
-                                ? 'bg-[#C8235D] text-white'
-                                : 'bg-white border border-[#E6E0D8] text-[#1C1917]'
-                            }`}
-                          >
-                            {m.text}
-                          </div>
-                        </div>
-                      );
-                    })}
+                  <div className="max-h-60 overflow-y-auto space-y-3 py-3 px-1 flex-1">
+                    {activeTicket.messages.map((m) => (
+                      <TicketMessageBubble
+                        key={m.id}
+                        message={m}
+                        staffAlign="left"
+                      />
+                    ))}
                   </div>
 
                   <form
@@ -667,8 +654,12 @@ export const ModPanel: React.FC<ModPanelProps> = ({
           deletedItemIds={deletedItemIds}
           liveUserProfile={liveUserProfile}
           onAssignAccountStaffRole={onAssignAccountStaffRole}
+          onCreateStaffBot={onCreateStaffBot}
           onUpdateStaffProfile={onUpdateStaffProfile}
           onRemoveStaffMember={onRemoveStaffMember}
+          onToggleBotRoam={(accId) => {
+            toggleBotRoamRooms(accId);
+          }}
           onGoToMyProfile={onGoToMyProfile}
           onOpenPublicProfile={onOpenPublicProfile}
           onUploadProfilePhoto={onUploadProfilePhoto}
@@ -714,8 +705,15 @@ export const ModPanel: React.FC<ModPanelProps> = ({
           currentUser={currentUser}
           users={users}
           reports={reports}
+          deletedItemIds={deletedItemIds}
           onToggleBanUser={onToggleBanUser}
           onSimulateSentinelChatTest={onSimulateSentinelChatTest}
+          onCreateStaffBot={onCreateStaffBot}
+          onUpdateStaffProfile={onUpdateStaffProfile}
+          onRemoveStaffMember={onRemoveStaffMember}
+          onToggleBotRoam={(accId) => {
+            toggleBotRoamRooms(accId);
+          }}
         />
       )}
 

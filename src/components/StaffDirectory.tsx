@@ -32,7 +32,6 @@ import {
   StaffRoleTier,
   UserAccount,
 } from '../types/game';
-import { BOT_SPECIALTY_META } from '../utils/aiBots';
 import {
   ACCOUNTS_KEY,
   DEFAULT_STAFF_ROLE_TITLES,
@@ -51,8 +50,6 @@ import { Avatar3DViewport } from './three/Avatar3DViewport';
 
 export const ALL_STAFF_ROLE_TIERS: StaffRoleTier[] = [
   'admin',
-  'staff',
-  'moderation',
   'support',
   'reception',
   'mod_br',
@@ -61,7 +58,6 @@ export const ALL_STAFF_ROLE_TIERS: StaffRoleTier[] = [
   'cm_br',
   'cm_es',
   'cm_en',
-  'designer_global',
 ];
 
 export const STAFF_ROLE_BADGE_META: Record<
@@ -100,7 +96,7 @@ export const STAFF_ROLE_BADGE_META: Record<
     Icon: Shield,
   },
   support: {
-    label: 'Suporte ao Jogador',
+    label: 'Suporte',
     defaultTitle: DEFAULT_STAFF_ROLE_TITLES.support,
     tierMaterial: 'Dourado',
     badgeClass:
@@ -243,10 +239,16 @@ export interface StaffBotEditorPayload {
   skinTone: SkinToneId;
   equipped: EquippedOutfit;
   customAvatarUrl?: string;
+  profilePic?: string;
   avatarDisplayMode: AvatarDisplayMode;
   botAiSpecialty: BotAiSpecialty;
   botActive: boolean;
   botRoamRooms: boolean;
+  botAiPrompt?: string;
+  botWelcomeMessage?: string;
+  botStatusDescription?: string;
+  botAutoReplyTickets?: boolean;
+  isBot?: boolean;
   isVip?: boolean;
   serverRegion?: ServerRegion;
 }
@@ -291,7 +293,7 @@ interface StaffDirectoryProps {
   onRemoveProfilePhoto?: (targetUid: string) => void;
 }
 
-function resizeStaffPhoto(file: File, maxSize = 200): Promise<string> {
+export function resizeStaffPhoto(file: File, maxSize = 240): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Falha ao ler arquivo'));
@@ -311,7 +313,7 @@ function resizeStaffPhoto(file: File, maxSize = 200): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.80));
+        resolve(canvas.toDataURL('image/jpeg', 0.84));
       };
       img.src = reader.result as string;
     };
@@ -319,21 +321,27 @@ function resizeStaffPhoto(file: File, maxSize = 200): Promise<string> {
   });
 }
 
-const DEFAULT_BOT_DRAFT: StaffBotEditorPayload = {
+export const DEFAULT_BOT_DRAFT: StaffBotEditorPayload = {
   displayName: '',
   username: '',
-  bio: 'Integrante oficial atuando nas salas e sistemas do servidor.',
-  staffRoleTier: 'mod_br',
-  staffRoleTitle: DEFAULT_STAFF_ROLE_TITLES.mod_br,
+  bio: 'Integrante oficial atuando no atendimento, moderação e recepção do Nocturne Vale Club.',
+  staffRoleTier: 'support',
+  staffRoleTitle: DEFAULT_STAFF_ROLE_TITLES.support,
   presenceStatus: 'online',
   avatarGender: 'feminino',
   skinTone: 'pessego',
   equipped: {},
   customAvatarUrl: undefined,
+  profilePic: undefined,
   avatarDisplayMode: 'medoll',
   botAiSpecialty: 'hybrid',
   botActive: true,
   botRoamRooms: true,
+  botAiPrompt: '',
+  botWelcomeMessage: '',
+  botStatusDescription: '',
+  botAutoReplyTickets: true,
+  isBot: true,
   isVip: false,
 };
 
@@ -448,12 +456,14 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
   const fullCatalog = getFullClothingCatalog();
   const activeCatalog = fullCatalog.filter((item) => !deletedItemIds.includes(item.id));
 
-  const openCreateBotModal = () => {
+  const openCreateBotModal = (asBot: boolean = true) => {
     setEditorMode('create');
     setEditingAccountId(null);
     setEditingIsPrimaryOwner(false);
     setEditorDraft({
       ...DEFAULT_BOT_DRAFT,
+      isBot: asBot,
+      botAutoReplyTickets: asBot,
       equipped: { ...DEFAULT_BOT_DRAFT.equipped },
     });
     setEditorError(null);
@@ -463,7 +473,15 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
     account: UserAccount,
     progress: PlayerProgressState,
   ) => {
-    const tier: StaffRoleTier = account.staffRoleTier ?? 'admin';
+    const rawTier: StaffRoleTier = account.staffRoleTier ?? 'admin';
+    const tier: StaffRoleTier =
+      rawTier === 'staff' || rawTier === 'designer_global'
+        ? 'support'
+        : rawTier === 'moderation'
+          ? 'mod_br'
+          : rawTier;
+    const existingPic =
+      account.profilePic || progress.profilePic || progress.customAvatarUrl;
     setEditorMode('edit');
     setEditingAccountId(account.id);
     setEditingIsPrimaryOwner(Boolean(account.isPrimaryOwner));
@@ -473,17 +491,27 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
       bio: progress.bio,
       staffRoleTier: tier,
       staffRoleTitle:
-        account.staffRoleTitle || STAFF_ROLE_BADGE_META[tier].defaultTitle,
+        rawTier === 'staff' || rawTier === 'moderation' || rawTier === 'designer_global'
+          ? STAFF_ROLE_BADGE_META[tier].defaultTitle
+          : account.staffRoleTitle || STAFF_ROLE_BADGE_META[tier].defaultTitle,
       presenceStatus: progress.presenceStatus,
       avatarGender: progress.avatarGender,
       skinTone: progress.skinTone,
       equipped: { ...progress.equipped },
-      customAvatarUrl: progress.customAvatarUrl,
-      avatarDisplayMode: progress.avatarDisplayMode,
-      botAiSpecialty:
-        account.botAiSpecialty ?? (tier === 'designer_global' ? 'designer' : 'hybrid'),
+      customAvatarUrl: existingPic,
+      profilePic: existingPic,
+      avatarDisplayMode:
+        progress.avatarDisplayMode === 'photo' || Boolean(existingPic)
+          ? 'photo'
+          : 'medoll',
+      botAiSpecialty: account.botAiSpecialty ?? 'hybrid',
       botActive: account.botActive !== false,
       botRoamRooms: account.botRoamRooms !== false,
+      botAiPrompt: account.botAiPrompt ?? '',
+      botWelcomeMessage: account.botWelcomeMessage ?? '',
+      botStatusDescription: account.botStatusDescription ?? progress.bio,
+      botAutoReplyTickets: Boolean(account.botAutoReplyTickets),
+      isBot: Boolean(account.isBot),
       isVip: Boolean(account.isVip),
     });
     setEditorError(null);
@@ -500,9 +528,10 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
       return;
     }
     try {
-      const dataUrl = await resizeStaffPhoto(file);
+      const dataUrl = await resizeStaffPhoto(file, 280);
       setEditorDraft((prev) => ({
         ...prev,
+        profilePic: dataUrl,
         customAvatarUrl: dataUrl,
         avatarDisplayMode: 'photo',
       }));
@@ -562,7 +591,9 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
       setRegisteredAccounts(loadAccounts());
       setEditorMode(null);
       flashToast(
-        `Novo integrante da Staff "${editorDraft.displayName}" (${editorDraft.username}) adicionado!`,
+        editorDraft.isBot
+          ? `BOT "${editorDraft.displayName}" contratado com IA Gemini e adicionado à Staff!`
+          : `Novo integrante da Staff "${editorDraft.displayName}" (${editorDraft.username}) adicionado!`,
       );
       return;
     }
@@ -606,7 +637,7 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
               Equipe de Moderação e Staff
             </h2>
             <p className="text-xs text-[#57534E] mt-0.5 max-w-2xl">
-              Hierarquia oficial com insígnias Diamante, Dourado e Prata. Moderadores atuam na disciplina do servidor designado; Community Managers respondem Tickets e validam pedidos PIX na Loja Premium; o Designer Global cria modas e salas.
+              Hierarquia oficial com insígnias Diamante, Dourado e Prata. Moderadores atuam na disciplina do servidor designado; Community Managers (BR, ES e EN) respondem aos Tickets conforme o idioma e validam pedidos PIX na Loja Premium.
             </p>
           </div>
         </div>
@@ -623,14 +654,24 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
           )}
 
           {isPrimaryAdmin && onCreateStaffBot && (
-            <button
-              type="button"
-              onClick={openCreateBotModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#C8235D] hover:bg-[#A61B4B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Adicionar Membro à Staff
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => openCreateBotModal(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-orange-600 hover:bg-orange-700 rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Contratar BOT (IA)
+              </button>
+              <button
+                type="button"
+                onClick={() => openCreateBotModal(false)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#C8235D] hover:bg-[#A61B4B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Adicionar Membro
+              </button>
+            </>
           )}
 
           {isPrimaryAdmin && onAssignAccountStaffRole && (
@@ -963,7 +1004,12 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                 {(isCurrentUserCard || isPrimaryAdmin) && (
                   <div className="pt-3 border-t border-[#EFEAE3] flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      {isPrimaryAdmin && displayAccount.isBot && onToggleBotRoam ? (
+                      {isPrimaryAdmin && displayAccount.isBot && tier.startsWith('cm_') ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border bg-orange-50 text-orange-900 border-orange-200 whitespace-nowrap">
+                          <Sparkles className="w-3.5 h-3.5 text-orange-600" />
+                          Exclusivo Tickets (Aba de Login)
+                        </span>
+                      ) : isPrimaryAdmin && displayAccount.isBot && onToggleBotRoam ? (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1092,7 +1138,7 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
         </div>
       )}
 
-      {/* Modal Completo de Criação e Edição de Perfil Staff / Bot (Exclusivo Administrador Geral) */}
+      {/* Modal Completo de Contratação de BOT (IA) e Edição de Perfil Staff (Exclusivo Administrador Geral) */}
       {isPrimaryAdmin && editorMode && (
         <div
           className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
@@ -1100,7 +1146,9 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
           aria-modal="true"
           aria-label={
             editorMode === 'create'
-              ? 'Adicionar Membro à Staff'
+              ? editorDraft.isBot
+                ? 'Contratar BOT com Inteligência Artificial'
+                : 'Adicionar Membro à Staff'
               : `Editar perfil de ${editorDraft.username}`
           }
           onClick={() => setEditorMode(null)}
@@ -1114,11 +1162,13 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                 <h3 className="font-display text-2xl font-bold text-[#1C1917] flex items-center gap-2">
                   <ShieldCheck className="w-5 h-5 text-[#C8235D]" />
                   {editorMode === 'create'
-                    ? 'Adicionar Integrante à Staff'
-                    : `Editar Perfil da Staff · ${editorDraft.displayName || editorDraft.username}`}
+                    ? editorDraft.isBot
+                      ? 'Contratar BOT Inteligente para a Staff'
+                      : 'Adicionar Integrante à Staff'
+                    : `Editar Perfil · ${editorDraft.displayName || editorDraft.username}`}
                 </h3>
                 <p className="text-xs text-[#6B645D] mt-0.5">
-                  Configure identidade, cargo oficial, atribuição na equipe, presença nas salas e visual da MeDoll.
+                  Personalize foto de perfil, avatar 3D completo, cargo na Staff e diretrizes de inteligência Gemini (para os jogadores aparece 100% como Staff humana).
                 </p>
               </div>
               <button
@@ -1144,11 +1194,12 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                       equipped={editorDraft.equipped}
                       skinTone={editorDraft.skinTone}
                       avatarGender={editorDraft.avatarGender}
+                      profilePic={editorDraft.profilePic}
                       customAvatarUrl={editorDraft.customAvatarUrl}
                       avatarDisplayMode={editorDraft.avatarDisplayMode}
                       deletedItemIds={deletedItemIds}
-                      sizeClass="w-10 h-10"
-                      roundedClass="rounded-lg"
+                      sizeClass="w-12 h-12"
+                      roundedClass="rounded-full"
                     />
                   </div>
 
@@ -1167,7 +1218,7 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                   <div className="w-full pt-3 border-t border-[#E6E0D8] space-y-2">
                     <label className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1C1917] bg-white hover:bg-[#F2ECE3] border border-[#E6E0D8] rounded-lg cursor-pointer transition-colors">
                       <Camera className="w-3.5 h-3.5 text-[#C8235D]" />
-                      {editorDraft.customAvatarUrl
+                      {editorDraft.customAvatarUrl || editorDraft.profilePic
                         ? 'Trocar Foto de Perfil'
                         : 'Enviar Foto do PC'}
                       <input
@@ -1178,7 +1229,7 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                       />
                     </label>
 
-                    {editorDraft.customAvatarUrl && (
+                    {(editorDraft.customAvatarUrl || editorDraft.profilePic) && (
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
@@ -1217,6 +1268,7 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                           onClick={() =>
                             setEditorDraft((prev) => ({
                               ...prev,
+                              profilePic: undefined,
                               customAvatarUrl: undefined,
                               avatarDisplayMode: 'medoll',
                             }))
@@ -1260,14 +1312,14 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                           displayName: e.target.value,
                         }))
                       }
-                      placeholder="Ex: Sofía Madrid"
+                      placeholder="Ex: Helena Vale"
                       className="mt-1 w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#E6E0D8] rounded-lg focus:outline-none focus:border-[#C8235D]"
                     />
                   </label>
 
                   <label className="block">
                     <span className="text-xs font-semibold text-[#44403C]">
-                      Nome de Usuário (identificador)
+                      Nome da Conta (identificador único)
                     </span>
                     <input
                       type="text"
@@ -1281,7 +1333,7 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                           username: e.target.value.replace(/^@+/, ''),
                         }))
                       }
-                      placeholder="sofia_mod_es"
+                      placeholder="helena_staff"
                       className="mt-1 w-full px-3 py-2 text-xs font-mono-num bg-[#FAF8F5] border border-[#E6E0D8] rounded-lg focus:outline-none focus:border-[#C8235D]"
                     />
                   </label>
@@ -1297,16 +1349,19 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                       value={editorDraft.staffRoleTier}
                       onChange={(e) => {
                         const nextTier = e.target.value as StaffRoleTier;
+                        const isNextCm = nextTier.startsWith('cm_');
                         setEditorDraft((prev) => ({
                           ...prev,
                           staffRoleTier: nextTier,
                           staffRoleTitle: STAFF_ROLE_BADGE_META[nextTier].defaultTitle,
+                          botRoamRooms: isNextCm ? false : prev.botRoamRooms,
+                          botAutoReplyTickets: isNextCm ? true : prev.botAutoReplyTickets,
                           botAiSpecialty:
                             nextTier === 'designer_global'
                               ? 'designer'
-                              : nextTier.startsWith('cm_')
-                                ? 'hybrid'
-                                : prev.botAiSpecialty,
+                              : nextTier.startsWith('mod_') || nextTier === 'moderation'
+                                ? 'moderation'
+                                : 'hybrid',
                         }));
                       }}
                       className="mt-1 w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#E6E0D8] rounded-lg focus:outline-none focus:border-[#C8235D] disabled:opacity-60"
@@ -1358,29 +1413,31 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                   </label>
                 </div>
 
-                {/* Especialidade de IA Autônoma do Bot & Presença nas Salas */}
-                {!editingIsPrimaryOwner && (
-                  <div className="p-3.5 rounded-xl bg-[#FDF2F5]/60 border border-[#F3D0DC] space-y-2.5">
+                {/* Inteligência Artificial Gemini & Presença do Bot (Visível somente ao Admin) */}
+                {!editingIsPrimaryOwner && editorDraft.isBot && (
+                  <div className="p-3.5 rounded-xl bg-[#FFF7ED] border border-orange-200 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <span className="text-xs font-bold text-[#9E1646] inline-flex items-center gap-1.5">
-                        <ShieldCheck className="w-4 h-4" />
-                        Atribuição & Automação na Equipe
+                      <span className="text-xs font-bold text-orange-900 inline-flex items-center gap-1.5">
+                        <Sparkles className="w-4 h-4 text-orange-600" />
+                        Inteligência Gemini IA &amp; Autonomia do Cargo
                       </span>
-                      <div className="flex flex-wrap items-center gap-4">
-                        <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1C1917] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={editorDraft.botRoamRooms}
-                            onChange={(e) =>
-                              setEditorDraft((prev) => ({
-                                ...prev,
-                                botRoamRooms: e.target.checked,
-                              }))
-                            }
-                            className="accent-[#059669] w-3.5 h-3.5 cursor-pointer"
-                          />
-                          Presença automática nas salas
-                        </label>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {!editorDraft.staffRoleTier.startsWith('cm_') && (
+                          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1C1917] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editorDraft.botRoamRooms}
+                              onChange={(e) =>
+                                setEditorDraft((prev) => ({
+                                  ...prev,
+                                  botRoamRooms: e.target.checked,
+                                }))
+                              }
+                              className="accent-[#059669] w-3.5 h-3.5 cursor-pointer"
+                            />
+                            Circular nas salas
+                          </label>
+                        )}
                         <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1C1917] cursor-pointer">
                           <input
                             type="checkbox"
@@ -1393,67 +1450,91 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                             }
                             className="accent-[#C8235D] w-3.5 h-3.5 cursor-pointer"
                           />
-                          Atuação automática ativa
+                          IA Ativa
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1C1917] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={
+                              editorDraft.staffRoleTier.startsWith('cm_')
+                                ? editorDraft.botAutoReplyTickets !== false
+                                : Boolean(editorDraft.botAutoReplyTickets)
+                            }
+                            onChange={(e) =>
+                              setEditorDraft((prev) => ({
+                                ...prev,
+                                botAutoReplyTickets: e.target.checked,
+                              }))
+                            }
+                            className="accent-orange-600 w-3.5 h-3.5 cursor-pointer"
+                          />
+                          Responder Tickets da Aba de Login
                         </label>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                      {(
-                        ['maintenance', 'moderation', 'hybrid', 'designer'] as BotAiSpecialty[]
-                      ).map((specKey) => {
-                        const meta = BOT_SPECIALTY_META[specKey];
-                        const selected = editorDraft.botAiSpecialty === specKey;
-                        return (
-                          <button
-                            key={specKey}
-                            type="button"
-                            onClick={() =>
-                              setEditorDraft((prev) => ({
-                                ...prev,
-                                botAiSpecialty: specKey,
-                              }))
-                            }
-                            className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
-                              selected
-                                ? 'bg-white border-[#C8235D] shadow-2xs'
-                                : 'bg-white/60 border-[#E6E0D8] hover:bg-white'
-                            }`}
-                          >
-                            <p className="text-xs font-bold text-[#1C1917]">
-                              {meta.shortLabel}
-                            </p>
-                            <p className="text-[10px] text-[#57534E] mt-0.5 leading-snug">
-                              {meta.description}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {editorDraft.staffRoleTier.startsWith('cm_') && (
+                      <p className="text-[11px] font-medium text-orange-900 bg-white/80 border border-orange-200 rounded-lg px-3 py-2">
+                        Cargo Community Manager: atua exclusivamente respondendo aos tickets enviados na aba de login com clareza humana e nunca entra nas salas.
+                      </p>
+                    )}
+
+                    <label className="block">
+                      <span className="text-xs font-semibold text-[#44403C]">
+                        Instruções da Inteligência IA (Personalidade &amp; Tarefas do Cargo)
+                      </span>
+                      <textarea
+                        rows={2}
+                        maxLength={600}
+                        value={editorDraft.botAiPrompt ?? ''}
+                        onChange={(e) =>
+                          setEditorDraft((prev) => ({
+                            ...prev,
+                            botAiPrompt: e.target.value,
+                          }))
+                        }
+                        placeholder="Ex: Responda qualquer pergunta com clareza humana, cordialidade e precisão, ajudando jogadores nos tickets da aba de login."
+                        className="mt-1 w-full px-3 py-2 text-xs bg-white border border-orange-200 rounded-lg focus:outline-none focus:border-orange-500 resize-none"
+                      />
+                    </label>
                   </div>
                 )}
 
-                <label className="block">
-                  <span className="text-xs font-semibold text-[#44403C]">
-                    Biografia / Recado da Staff
-                  </span>
-                  <textarea
-                    rows={2}
-                    maxLength={240}
-                    value={editorDraft.bio}
-                    onChange={(e) =>
-                      setEditorDraft((prev) => ({ ...prev, bio: e.target.value }))
-                    }
-                    className="mt-1 w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#E6E0D8] rounded-lg focus:outline-none focus:border-[#C8235D] resize-none"
-                  />
-                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                  <label className="block sm:col-span-2">
+                    <span className="text-xs font-semibold text-[#44403C]">
+                      Biografia / Recado Público na Staff
+                    </span>
+                    <textarea
+                      rows={2}
+                      maxLength={240}
+                      value={editorDraft.bio}
+                      onChange={(e) =>
+                        setEditorDraft((prev) => ({ ...prev, bio: e.target.value }))
+                      }
+                      className="mt-1 w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#E6E0D8] rounded-lg focus:outline-none focus:border-[#C8235D] resize-none"
+                    />
+                  </label>
+                  <label className="mt-5 inline-flex items-center gap-2 px-3 py-2.5 rounded-lg bg-[#FFFBEB] border border-[#FCD34D] text-xs font-semibold text-[#78350F] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editorDraft.isVip)}
+                      onChange={(e) =>
+                        setEditorDraft((prev) => ({ ...prev, isVip: e.target.checked }))
+                      }
+                      className="accent-[#D97706] w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <Crown className="w-3.5 h-3.5 text-[#D97706]" />
+                    Assinante VIP
+                  </label>
+                </div>
 
                 {/* Base do Corpo e Tom de Pele */}
                 <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#E6E0D8] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <span className="text-xs font-bold text-[#1C1917] inline-flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-[#C8235D]" />
-                      Aparência & Roupas da MeDoll
+                      Aparência &amp; Guarda-Roupa Completo 3D
                     </span>
 
                     <div className="flex items-center gap-1.5">
@@ -1503,22 +1584,26 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                     ))}
                   </div>
 
-                  {/* Seletores de peças compatíveis com o modelo de corpo */}
+                  {/* Seletores completos de peças compatíveis com o modelo de corpo */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                     {(
                       [
                         { cat: 'cabelo', label: 'Cabelo' },
-                        { cat: 'blusas', label: 'Blusa / Jaqueta' },
+                        { cat: 'blusas', label: 'Blusa / Camisa' },
+                        { cat: 'casacos', label: 'Casaco / Jaqueta' },
                         { cat: 'calcas', label: 'Calça / Saia' },
                         { cat: 'vestidos', label: 'Vestido (peça única)' },
-                        { cat: 'sapatos', label: 'Sapato' },
-                        { cat: 'acessorios', label: 'Acessório' },
+                        { cat: 'sapatos', label: 'Calçado / Bota' },
+                        { cat: 'acessorios', label: 'Acessório / Coroa' },
                       ] as const
                     ).map(({ cat, label }) => {
                       const options = activeCatalog.filter(
                         (item) =>
                           item.category === cat &&
-                          isItemCompatibleWithGender(item.gender, editorDraft.avatarGender),
+                          isItemCompatibleWithGender(
+                            item.gender ?? item.genderStyle,
+                            editorDraft.avatarGender,
+                          ),
                       );
                       return (
                         <label key={cat} className="block">
@@ -1556,8 +1641,10 @@ export const StaffDirectory: React.FC<StaffDirectoryProps> = ({
                     className="px-5 py-2 text-xs font-semibold text-white bg-[#C8235D] hover:bg-[#A61B4B] rounded-lg transition-colors cursor-pointer"
                   >
                     {editorMode === 'create'
-                      ? 'Adicionar à Equipe'
-                      : 'Salvar Alterações da Staff'}
+                      ? editorDraft.isBot
+                        ? 'Contratar BOT na Staff'
+                        : 'Adicionar à Equipe'
+                      : 'Salvar Alterações'}
                   </button>
                 </div>
               </div>

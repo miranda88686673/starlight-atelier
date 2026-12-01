@@ -92,6 +92,7 @@ interface AvatarEntry {
   tgtX: number;
   tgtZ: number;
   rotY: number;
+  tgtRotY?: number;
   isSeated: boolean;
   moveMode?: AvatarMoveMode;
   activeDanceId?: DanceAnimationId;
@@ -744,6 +745,13 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
             entry.rotY += rotDiff * Math.min(1, dt * 13);
           }
         }
+        if (!isMoving && !entry.isSeated && typeof entry.tgtRotY === 'number' && Number.isFinite(entry.tgtRotY)) {
+          const rotDiff = Math.atan2(
+            Math.sin(entry.tgtRotY - entry.rotY),
+            Math.cos(entry.tgtRotY - entry.rotY),
+          );
+          entry.rotY += rotDiff * Math.min(1, dt * 11);
+        }
 
         // Arco parabólico de pulo + emissão de partículas de decolagem/aterrissagem
         let inJumpArc = false;
@@ -1082,7 +1090,16 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
 
         const curX = existing ? existing.curX : world.x;
         const curZ = existing ? existing.curZ : world.z;
+        const initialRotY =
+          typeof p.rotY === 'number' && Number.isFinite(p.rotY)
+            ? p.rotY
+            : p.facing === 'left'
+              ? -Math.PI * 0.15
+              : Math.PI * 0.15;
+        const resolvedRotY = existing ? existing.rotY : initialRotY;
+        const hasRecentJump = Boolean(p.lastJumpAt && Date.now() - p.lastJumpAt < 1500);
         rig.root.position.set(curX, 0, curZ);
+        rig.root.rotation.y = resolvedRotY;
         scene.add(rig.root);
 
         avatarsMapRef.current.set(p.clientId, {
@@ -1093,17 +1110,24 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
           curZ,
           tgtX: world.x,
           tgtZ: world.z,
-          rotY: p.facing === 'left' ? -Math.PI * 0.15 : Math.PI * 0.15,
+          rotY: resolvedRotY,
+          tgtRotY: typeof p.rotY === 'number' && Number.isFinite(p.rotY) ? p.rotY : undefined,
           isSeated: Boolean(p.isSeated),
           moveMode: p.moveMode,
           activeDanceId: p.activeDanceId,
           lastJumpAt: p.lastJumpAt ?? 0,
-          jumpStartedAtPerf: 0,
+          jumpStartedAtPerf: existing
+            ? existing.jumpStartedAtPerf
+            : hasRecentJump
+              ? performance.now()
+              : 0,
           lastStepParticleAt: 0,
         });
       } else {
         existing.tgtX = world.x;
         existing.tgtZ = world.z;
+        existing.tgtRotY =
+          typeof p.rotY === 'number' && Number.isFinite(p.rotY) ? p.rotY : undefined;
         existing.isSeated = Boolean(p.isSeated);
         existing.moveMode = p.moveMode;
         existing.activeDanceId = p.activeDanceId;
