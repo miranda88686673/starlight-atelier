@@ -157,6 +157,10 @@ export const SERVER_REGION_META: Record<
 
 export const STAFF_ROLE_SERVER_MAP: Record<StaffRoleTier, ServerRegion | undefined> = {
   admin: undefined,
+  staff: undefined,
+  moderation: undefined,
+  support: undefined,
+  reception: undefined,
   mod_br: 'BR',
   mod_es: 'ES',
   mod_en: 'EN',
@@ -168,6 +172,10 @@ export const STAFF_ROLE_SERVER_MAP: Record<StaffRoleTier, ServerRegion | undefin
 
 export const DEFAULT_STAFF_ROLE_TITLES: Record<StaffRoleTier, string> = {
   admin: 'Administrador Geral',
+  staff: 'Staff Oficial',
+  moderation: 'Moderação de Salas',
+  support: 'Suporte ao Jogador',
+  reception: 'Recepção do Lobby',
   mod_br: 'Moderador (BR)',
   mod_es: 'Moderador (ES)',
   mod_en: 'Moderador (EN)',
@@ -182,6 +190,10 @@ export function normalizeStaffTier(rawTier?: string): StaffRoleTier | undefined 
   if (!rawTier) return undefined;
   if (
     rawTier === 'admin' ||
+    rawTier === 'staff' ||
+    rawTier === 'moderation' ||
+    rawTier === 'support' ||
+    rawTier === 'reception' ||
     rawTier === 'mod_br' ||
     rawTier === 'mod_es' ||
     rawTier === 'mod_en' ||
@@ -192,7 +204,8 @@ export function normalizeStaffTier(rawTier?: string): StaffRoleTier | undefined 
   ) {
     return rawTier;
   }
-  if (rawTier === 'moderator') return 'mod_br';
+  if (rawTier === 'moderator') return 'moderation';
+  if (rawTier === 'developer' || rawTier === 'curator') return 'staff';
   if (rawTier === 'developer') return 'mod_en';
   if (rawTier === 'curator') return 'cm_es';
   return 'mod_br';
@@ -1328,13 +1341,17 @@ export interface StaffAccountProfile {
 
 const STAFF_TIER_ORDER: Record<StaffRoleTier, number> = {
   admin: 0,
-  mod_br: 1,
-  mod_es: 2,
-  mod_en: 3,
-  cm_br: 4,
-  cm_es: 5,
-  cm_en: 6,
-  designer_global: 7,
+  staff: 1,
+  designer_global: 2,
+  moderation: 3,
+  support: 4,
+  reception: 5,
+  cm_br: 6,
+  cm_es: 7,
+  cm_en: 8,
+  mod_br: 9,
+  mod_es: 10,
+  mod_en: 11,
 };
 
 /**

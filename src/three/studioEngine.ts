@@ -87,30 +87,31 @@ export function createStudioLighting(
   opts: { isSoftware?: boolean; intensityScale?: number; warmKey?: number; rimColor?: number } = {}
 ): { keyLight: THREE.DirectionalLight; rimLight: THREE.DirectionalLight; hemi: THREE.HemisphereLight } {
   const scale = opts.intensityScale ?? 1;
-  const hemi = new THREE.HemisphereLight(0xfff8f0, 0x3b2f35, 0.85 * scale);
+  const hemi = new THREE.HemisphereLight(0xfff8f2, 0x322830, 0.78 * scale);
   scene.add(hemi);
 
-  const keyLight = new THREE.DirectionalLight(opts.warmKey ?? 0xfff3e2, 1.85 * scale);
-  keyLight.position.set(2.8, 4.6, 3.6);
+  const keyLight = new THREE.DirectionalLight(opts.warmKey ?? 0xfff4e6, 1.95 * scale);
+  keyLight.position.set(2.4, 4.4, 3.4);
   if (!opts.isSoftware) {
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 0.5;
-    keyLight.shadow.camera.far = 18;
-    keyLight.shadow.camera.left = -4;
-    keyLight.shadow.camera.right = 4;
-    keyLight.shadow.camera.top = 4;
-    keyLight.shadow.camera.bottom = -4;
-    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.camera.far = 16;
+    keyLight.shadow.camera.left = -3.2;
+    keyLight.shadow.camera.right = 3.2;
+    keyLight.shadow.camera.top = 3.5;
+    keyLight.shadow.camera.bottom = -3.5;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.02;
   }
   scene.add(keyLight);
 
-  const fillLight = new THREE.DirectionalLight(0xdce8ff, 0.65 * scale);
-  fillLight.position.set(-3.2, 2.2, 2.4);
+  const fillLight = new THREE.DirectionalLight(0xdbe6fc, 0.62 * scale);
+  fillLight.position.set(-3.0, 2.0, 2.2);
   scene.add(fillLight);
 
-  const rimLight = new THREE.DirectionalLight(opts.rimColor ?? 0xffe4d6, 0.9 * scale);
-  rimLight.position.set(-1.5, 3.4, -3.5);
+  const rimLight = new THREE.DirectionalLight(opts.rimColor ?? 0xffedd5, 1.15 * scale);
+  rimLight.position.set(-1.4, 3.2, -3.4);
   scene.add(rimLight);
 
   return { keyLight, rimLight, hemi };
@@ -699,71 +700,74 @@ export function createFashionMaterial(opts: {
       return new THREE.MeshPhysicalMaterial({
         map,
         bumpMap,
-        bumpScale: 0.0022,
-        roughness: 0.24,
-        metalness: 0.08,
-        sheen: 0.9,
-        sheenRoughness: 0.26,
+        bumpScale: 0.0018,
+        roughness: 0.20,
+        metalness: 0.06,
+        sheen: 0.94,
+        sheenRoughness: 0.24,
         sheenColor: new THREE.Color(opts.accentColor || '#FFFFFF'),
+        clearcoat: 0.32,
+        clearcoatRoughness: 0.2,
       });
     case 'velvet':
       return new THREE.MeshPhysicalMaterial({
         map,
         bumpMap,
-        bumpScale: 0.0045,
-        roughness: 0.86,
+        bumpScale: 0.0038,
+        roughness: 0.88,
         metalness: 0.02,
         sheen: 1.0,
-        sheenRoughness: 0.52,
+        sheenRoughness: 0.48,
         sheenColor: new THREE.Color(opts.secondaryColor || opts.color).lerp(new THREE.Color('#FFFFFF'), 0.35),
       });
     case 'leather':
       return new THREE.MeshPhysicalMaterial({
         map,
         bumpMap,
-        bumpScale: 0.0065,
-        roughness: 0.34,
-        metalness: 0.06,
-        clearcoat: 0.44,
-        clearcoatRoughness: 0.3,
+        bumpScale: 0.0052,
+        roughness: 0.30,
+        metalness: 0.04,
+        clearcoat: 0.52,
+        clearcoatRoughness: 0.25,
       });
     case 'metallic':
       return new THREE.MeshPhysicalMaterial({
         color: new THREE.Color(opts.color),
-        roughness: 0.2,
-        metalness: 0.9,
-        clearcoat: 0.45,
+        roughness: 0.16,
+        metalness: 0.94,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.14,
         emissive: new THREE.Color(opts.color),
-        emissiveIntensity: opts.emissiveIntensity ?? 0.08,
+        emissiveIntensity: opts.emissiveIntensity ?? 0.06,
       });
     case 'sequin':
       return new THREE.MeshPhysicalMaterial({
         map,
         bumpMap,
-        bumpScale: 0.0085,
-        roughness: 0.18,
-        metalness: 0.72,
-        clearcoat: 0.82,
-        clearcoatRoughness: 0.12,
+        bumpScale: 0.0075,
+        roughness: 0.16,
+        metalness: 0.76,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.10,
         emissive: new THREE.Color(opts.accentColor || opts.color),
         emissiveIntensity: opts.emissiveIntensity ?? 0.14,
       });
     case 'crystal':
       return new THREE.MeshPhysicalMaterial({
         map,
-        roughness: 0.1,
-        metalness: 0.28,
+        roughness: 0.06,
+        metalness: 0.20,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
-        iridescence: 0.78,
+        clearcoatRoughness: 0.04,
+        iridescence: 0.85,
         emissive: new THREE.Color(opts.accentColor || opts.color),
-        emissiveIntensity: opts.emissiveIntensity ?? 0.26,
+        emissiveIntensity: opts.emissiveIntensity ?? 0.24,
       });
     case 'neon':
       return new THREE.MeshPhysicalMaterial({
         map,
-        roughness: 0.24,
-        metalness: 0.22,
+        roughness: 0.22,
+        metalness: 0.20,
         emissive: new THREE.Color(opts.accentColor || opts.color),
         emissiveIntensity: Math.max(0.45, opts.emissiveIntensity ?? 0.5),
       });
@@ -771,17 +775,23 @@ export function createFashionMaterial(opts: {
       return new THREE.MeshPhysicalMaterial({
         map,
         bumpMap,
-        bumpScale: 0.0068,
-        roughness: 0.88,
+        bumpScale: 0.0055,
+        roughness: 0.84,
         metalness: 0.0,
+        sheen: 0.25,
+        sheenRoughness: 0.5,
+        sheenColor: new THREE.Color('#CBD5E1'),
       });
     default:
       return new THREE.MeshPhysicalMaterial({
         map,
         bumpMap,
-        bumpScale: 0.0048,
-        roughness: 0.76,
+        bumpScale: 0.0035,
+        roughness: 0.78,
         metalness: 0.02,
+        sheen: 0.40,
+        sheenRoughness: 0.45,
+        sheenColor: new THREE.Color(opts.color),
       });
   }
 }

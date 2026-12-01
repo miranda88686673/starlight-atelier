@@ -346,35 +346,37 @@ export function createAvatar3DRig(opts: {
 
   const skinMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(skinInfo.base),
-    roughness: 0.54,
+    roughness: 0.58,
     metalness: 0.0,
-    sheen: 0.32,
-    sheenRoughness: 0.48,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.38,
+    sheen: 0.46,
+    sheenRoughness: 0.42,
     sheenColor: new THREE.Color(skinInfo.blush),
   });
 
   const skinShadowMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(skinInfo.shadow),
-    roughness: 0.62,
+    roughness: 0.65,
     metalness: 0.0,
   });
 
   const underwearMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#232732'),
-    roughness: 0.68,
-    metalness: 0.04,
+    roughness: 0.72,
+    metalness: 0.02,
   });
 
   const waistbandMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#E5E7EB'),
-    roughness: 0.5,
-    metalness: 0.06,
+    roughness: 0.55,
+    metalness: 0.04,
   });
 
   const bikiniTrimMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#3B4252'),
-    roughness: 0.54,
-    metalness: 0.08,
+    roughness: 0.52,
+    metalness: 0.06,
   });
 
   const root = new THREE.Group();
@@ -582,6 +584,15 @@ export function createAvatar3DRig(opts: {
 
   const neckR = isMale ? 0.046 : isNeutral ? 0.036 : 0.029;
   const neckH = isMale ? 0.070 : 0.074;
+
+  // Base do pescoço em colar afunilado para transição perfeita com o tronco/clavículas
+  const neckBaseFlange = new THREE.Mesh(
+    new THREE.CylinderGeometry(neckR * 1.02, neckR * 1.24, 0.018, 20),
+    skinMat
+  );
+  neckBaseFlange.position.y = 0.007;
+  neck.add(neckBaseFlange);
+
   const neckMesh = new THREE.Mesh(
     new THREE.CylinderGeometry(neckR * 0.92, neckR * 1.06, neckH, 18),
     skinMat
@@ -589,6 +600,14 @@ export function createAvatar3DRig(opts: {
   neckMesh.position.y = neckH * 0.48;
   neckMesh.castShadow = true;
   neck.add(neckMesh);
+
+  // Esfera de articulação occipital superior (evita frestas ao inclinar a cabeça)
+  const neckTopCap = new THREE.Mesh(
+    new THREE.SphereGeometry(neckR * 0.98, 16, 12),
+    skinMat
+  );
+  neckTopCap.position.y = neckH * 0.94;
+  neck.add(neckTopCap);
 
   const head = new THREE.Group();
   head.position.set(0, m.headHalfH * 0.95 + neckH * 0.62, 0.004);
@@ -619,24 +638,28 @@ export function createAvatar3DRig(opts: {
   head.add(faceGroup);
 
   const scleraMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    roughness: 0.14,
-    clearcoat: 0.6,
+    color: 0xfcfdfd,
+    roughness: 0.10,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.05,
   });
   const irisMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(fc.eyeColor),
     map: getIrisCanvasTexture(opts.avatarGender),
-    roughness: 0.12,
-    clearcoat: 0.95,
+    roughness: 0.08,
+    metalness: 0.04,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
   });
   const pupilMat = new THREE.MeshBasicMaterial({ color: 0x141210 });
   const highlightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const lashMat = new THREE.MeshStandardMaterial({ color: 0x181412, roughness: 0.55 });
+  const softHighlightMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 });
+  const lashMat = new THREE.MeshStandardMaterial({ color: 0x181412, roughness: 0.45 });
   const browMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(fc.eyebrowColor || '#2a1d17'),
-    roughness: 0.65,
+    roughness: 0.58,
   });
-  const creaseMat = new THREE.MeshStandardMaterial({ color: 0x2b231f, roughness: 0.72 });
+  const creaseMat = new THREE.MeshStandardMaterial({ color: 0x2b231f, roughness: 0.70 });
 
   const blushMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(skinInfo.blush),
@@ -649,9 +672,9 @@ export function createAvatar3DRig(opts: {
   const lipColor = fc.mouthColor || (isMale ? skinInfo.shadow : isNeutral ? '#BC707B' : '#C65B6F');
   const lipMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(lipColor),
-    roughness: isMale ? 0.55 : 0.24,
-    clearcoat: isMale ? 0.12 : 0.68,
-    clearcoatRoughness: 0.18,
+    roughness: isMale ? 0.48 : 0.20,
+    clearcoat: isMale ? 0.16 : 0.76,
+    clearcoatRoughness: 0.14,
   });
 
   // Posição & tamanho dos olhos com ajustes de espaçamento (X), altura (Y) e escala
@@ -694,10 +717,16 @@ export function createAvatar3DRig(opts: {
     eyeInner.add(pupil);
 
     // Reflexo branco característico superior direito (cx=128.7, cy=81.6)
-    const glint = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.19, 8, 8), highlightMat);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.19, 10, 8), highlightMat);
     glint.scale.set(1, 1, 0.45);
     glint.position.set(eyeBaseR * 0.24, eyeBaseR * 0.22, eyeBaseR * 0.45);
-    eyeInner.add(glint);
+
+    // Segundo reflexo sutil inferior para brilho vívido de profundidade
+    const glintSecondary = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.085, 8, 6), softHighlightMat);
+    glintSecondary.scale.set(1, 1, 0.45);
+    glintSecondary.position.set(-eyeBaseR * 0.16, -eyeBaseR * 0.14, eyeBaseR * 0.42);
+
+    eyeInner.add(glint, glintSecondary);
 
     // Contorno sutil inferior da pálpebra
     const lowerCurve = new THREE.CatmullRomCurve3([
@@ -896,14 +925,23 @@ export function createAvatar3DRig(opts: {
     upper.position.set(side * (m.shoulderHalfW + 0.004), m.torsoH * 0.87, 0);
     torso.add(upper);
 
+    // Esfera anatômica do deltoide / encaixe do ombro (elimina corte seco e frestas na rotação)
+    const shoulderDeltoid = new THREE.Mesh(
+      new THREE.SphereGeometry(armR * 1.04, 16, 14),
+      skinMat
+    );
+    shoulderDeltoid.scale.set(1.0, 1.08, 0.98);
+    shoulderDeltoid.castShadow = true;
+    upper.add(shoulderDeltoid);
+
     // Perfil cônico natural do braço (deltoide -> cotovelo)
-    const upperGeo = new THREE.CylinderGeometry(armR, armR * 0.82, m.upperArmLen, 14);
+    const upperGeo = new THREE.CylinderGeometry(armR, armR * 0.82, m.upperArmLen, 16);
     const upperMesh = new THREE.Mesh(upperGeo, skinMat);
     upperMesh.position.y = -m.upperArmLen * 0.5;
     upperMesh.castShadow = true;
     upper.add(upperMesh);
 
-    const elbow = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.82, 10, 10), skinMat);
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.83, 14, 12), skinMat);
     elbow.position.y = -m.upperArmLen;
     upper.add(elbow);
 
@@ -911,17 +949,27 @@ export function createAvatar3DRig(opts: {
     forearm.position.set(0, -m.upperArmLen, 0);
     upper.add(forearm);
 
+    // Calota de transição concêntrica do cotovelo no topo do antebraço (zero frestas ao flexionar)
+    const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.83, 14, 12), skinMat);
+    elbowCap.castShadow = true;
+    forearm.add(elbowCap);
+
     const foreMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(armR * 0.82, armR * 0.62, m.forearmLen, 14),
+      new THREE.CylinderGeometry(armR * 0.82, armR * 0.62, m.forearmLen, 16),
       skinMat
     );
     foreMesh.position.y = -m.forearmLen * 0.5;
     foreMesh.castShadow = true;
     forearm.add(foreMesh);
 
+    // Articulação esférica de punho conectando o antebraço suavemente à mão
+    const wristBall = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.63, 12, 10), skinMat);
+    wristBall.position.set(0, -m.forearmLen, 0.001);
+    forearm.add(wristBall);
+
     // Mão estilizada com palma + polegar + 4 dedos alongados (igual aos 5 dedos do 2D)
     const handGroup = new THREE.Group();
-    handGroup.position.set(0, -m.forearmLen - 0.015, 0.002);
+    handGroup.position.set(0, -m.forearmLen - 0.007, 0.002);
 
     const palm = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.72, 12, 10), skinMat);
     palm.scale.set(0.86, 1.15, 0.52);
@@ -964,6 +1012,15 @@ export function createAvatar3DRig(opts: {
     thigh.position.set(side * m.hipX, -0.01, 0);
     pelvis.add(thigh);
 
+    // Esfera anatômica do quadril / cabeça do fêmur (mantém volume preenchido sem recorte)
+    const hipJoint = new THREE.Mesh(
+      new THREE.SphereGeometry(thighTopR * 0.98, 18, 14),
+      skinMat
+    );
+    hipJoint.scale.set(1.0, 1.03, 0.95);
+    hipJoint.castShadow = true;
+    thigh.add(hipJoint);
+
     // Coxa esculpida com LatheGeometry acompanhando a silhueta curvilínea 2D
     const thighPts = [
       new THREE.Vector2(thighTopR * 0.70, -m.thighLen),
@@ -971,18 +1028,26 @@ export function createAvatar3DRig(opts: {
       new THREE.Vector2(thighTopR * 0.96, -m.thighLen * 0.28),
       new THREE.Vector2(thighTopR * 1.0, 0),
     ];
-    const thighGeo = new THREE.LatheGeometry(thighPts, 18);
+    const thighGeo = new THREE.LatheGeometry(thighPts, 20);
     const thighMesh = new THREE.Mesh(thighGeo, skinMat);
     thighMesh.castShadow = true;
     thigh.add(thighMesh);
 
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(thighTopR * 0.70, 12, 10), skinMat);
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(thighTopR * 0.70, 14, 12), skinMat);
     knee.position.y = -m.thighLen;
     thigh.add(knee);
 
     const calf = new THREE.Group();
     calf.position.set(0, -m.thighLen, 0);
     thigh.add(calf);
+
+    // Calota de transição do joelho no topo da panturrilha (zero fresta em poses flexionadas)
+    const kneeCap = new THREE.Mesh(
+      new THREE.SphereGeometry(thighTopR * 0.70, 16, 12),
+      skinMat
+    );
+    kneeCap.castShadow = true;
+    calf.add(kneeCap);
 
     // Panturrilha com curva muscular natural até o tornozelo fino
     const calfPts = [
@@ -991,7 +1056,7 @@ export function createAvatar3DRig(opts: {
       new THREE.Vector2(thighTopR * 0.74, -m.calfLen * 0.30),
       new THREE.Vector2(thighTopR * 0.69, 0),
     ];
-    const calfGeo = new THREE.LatheGeometry(calfPts, 18);
+    const calfGeo = new THREE.LatheGeometry(calfPts, 20);
     const calfMesh = new THREE.Mesh(calfGeo, skinMat);
     calfMesh.castShadow = true;
     calf.add(calfMesh);
@@ -1000,9 +1065,17 @@ export function createAvatar3DRig(opts: {
     foot.position.set(0, -m.calfLen, 0);
     calf.add(foot);
 
+    // Esfera anatômica do tornozelo ligando a canela suavemente ao pé
+    const ankleBall = new THREE.Mesh(
+      new THREE.SphereGeometry(thighTopR * 0.48, 14, 12),
+      skinMat
+    );
+    ankleBall.scale.set(0.94, 1.0, 0.94);
+    foot.add(ankleBall);
+
     // Pé descalço anatômico encostado perfeitamente no chão (Y = -footH + 0.01)
     const heelAnkle = new THREE.Mesh(
-      new THREE.CylinderGeometry(thighTopR * 0.44, thighTopR * 0.50, 0.042, 14),
+      new THREE.CylinderGeometry(thighTopR * 0.44, thighTopR * 0.50, 0.042, 16),
       skinMat
     );
     heelAnkle.position.set(0, -0.020, -0.004);

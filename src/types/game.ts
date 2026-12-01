@@ -725,6 +725,10 @@ export type UserRole = 'admin' | 'player';
 /** Categoria visual e funcional do crachá de cargo na Equipe / Staff */
 export type StaffRoleTier =
   | 'admin'
+  | 'staff'
+  | 'moderation'
+  | 'support'
+  | 'reception'
   | 'mod_br'
   | 'mod_es'
   | 'mod_en'
@@ -732,6 +736,38 @@ export type StaffRoleTier =
   | 'cm_es'
   | 'cm_en'
   | 'designer_global';
+
+/** Cargo de Bot atribuível para atendimento, disciplina e operações */
+export type BotRole = 'staff' | 'moderation' | 'support' | 'reception' | 'designer';
+
+/** Definição estruturada de um Bot/Personagem customizável */
+export interface BotCharacterDef {
+  id: string;
+  name: string;
+  username: string;
+  role: BotRole;
+  roleTitle?: string;
+  statusDescription: string;
+  serverRegion?: ServerRegion;
+  isActive: boolean;
+  roamRooms: boolean;
+  isVip?: boolean;
+  createdAt: number;
+  updatedAt: number;
+
+  // Visual / Modular Outfit
+  avatarGender: AvatarGender;
+  skinTone: SkinToneId;
+  equipped: EquippedOutfit;
+  customAvatarUrl?: string;
+  avatarDisplayMode?: AvatarDisplayMode;
+
+  // AI-Ready Metadata para conexão LLM na próxima etapa
+  aiPersonality?: string;
+  aiTone?: 'amigável' | 'formal' | 'entusiasmado' | 'protetor';
+  welcomeMessage?: string;
+  systemInstruction?: string;
+}
 
 /** Especialidade autônoma de Inteligência Artificial atribuída a um Bot da Staff */
 export type BotAiSpecialty = 'maintenance' | 'moderation' | 'hybrid' | 'designer';
@@ -769,12 +805,20 @@ export interface UserAccount {
   isVip?: boolean;
   /** Indica perfil automático/bot gerenciado pelo Administrador */
   isBot?: boolean;
+  /** Cargo de bot customizado */
+  botRole?: BotRole;
+  /** Status ou descrição de atuação do bot */
+  botStatusDescription?: string;
   /** Especialidade de IA autônoma do Bot */
   botAiSpecialty?: BotAiSpecialty;
   /** Define se o módulo de IA do bot está ligado em tempo real */
   botActive?: boolean;
   /** Define se o bot circula livremente pelas salas públicas (true) ou fica fora das salas (false) */
   botRoamRooms?: boolean;
+  /** Mensagem de boas-vindas do bot */
+  botWelcomeMessage?: string;
+  /** Prompt persona do bot para conexão com IA */
+  botAiPrompt?: string;
   isPrimaryOwner?: boolean;
   createdAt: string;
   /** Foto de perfil isolada por UID exclusivo no banco de dados */

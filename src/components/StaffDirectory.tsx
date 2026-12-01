@@ -51,6 +51,10 @@ import { Avatar3DViewport } from './three/Avatar3DViewport';
 
 export const ALL_STAFF_ROLE_TIERS: StaffRoleTier[] = [
   'admin',
+  'staff',
+  'moderation',
+  'support',
+  'reception',
   'mod_br',
   'mod_es',
   'mod_en',
@@ -78,6 +82,38 @@ export const STAFF_ROLE_BADGE_META: Record<
     badgeClass:
       'bg-gradient-to-r from-[#E0F2FE] via-[#FFFFFF] to-[#BAE6FD] text-[#0C4A6E] border-[#38BDF8] shadow-[0_0_8px_rgba(56,189,248,0.45)] diamond-shimmer',
     Icon: Gem,
+  },
+  staff: {
+    label: 'Staff Oficial',
+    defaultTitle: DEFAULT_STAFF_ROLE_TITLES.staff,
+    tierMaterial: 'Diamante',
+    badgeClass:
+      'bg-gradient-to-r from-[#EDE9FE] via-[#DDD6FE] to-[#C4B5FD] text-[#5B21B6] border-[#8B5CF6] shadow-2xs',
+    Icon: Crown,
+  },
+  moderation: {
+    label: 'Moderação de Salas',
+    defaultTitle: DEFAULT_STAFF_ROLE_TITLES.moderation,
+    tierMaterial: 'Prata',
+    badgeClass:
+      'bg-gradient-to-r from-[#F8FAFC] via-[#E2E8F0] to-[#CBD5E1] text-[#334155] border-[#94A3B8] shadow-2xs',
+    Icon: Shield,
+  },
+  support: {
+    label: 'Suporte ao Jogador',
+    defaultTitle: DEFAULT_STAFF_ROLE_TITLES.support,
+    tierMaterial: 'Dourado',
+    badgeClass:
+      'bg-gradient-to-r from-[#E0F2FE] via-[#BAE6FD] to-[#7DD3FC] text-[#0369A1] border-[#38BDF8] shadow-2xs',
+    Icon: Star,
+  },
+  reception: {
+    label: 'Recepção do Lobby',
+    defaultTitle: DEFAULT_STAFF_ROLE_TITLES.reception,
+    tierMaterial: 'Dourado',
+    badgeClass:
+      'bg-gradient-to-r from-[#ECFDF5] via-[#A7F3D0] to-[#6EE7B7] text-[#065F46] border-[#10B981] shadow-2xs',
+    Icon: Sparkles,
   },
   mod_br: {
     label: 'Moderador (BR)',

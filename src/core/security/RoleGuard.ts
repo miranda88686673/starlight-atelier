@@ -25,15 +25,16 @@ export function resolveCoreStaffRole(
   if (
     account.isPrimaryOwner ||
     account.staffRoleTier === 'admin' ||
+    account.staffRoleTier === 'staff' ||
     account.email?.trim().toLowerCase() === 'miranda88686673@gmail.com'
   ) {
     return 'admin';
   }
   const tier: StaffRoleTier | undefined = account.staffRoleTier;
-  if (tier === 'cm_br' || tier === 'cm_es' || tier === 'cm_en') {
+  if (tier === 'cm_br' || tier === 'cm_es' || tier === 'cm_en' || tier === 'support' || tier === 'reception') {
     return 'cm';
   }
-  if (tier === 'mod_br' || tier === 'mod_es' || tier === 'mod_en') {
+  if (tier === 'mod_br' || tier === 'mod_es' || tier === 'mod_en' || tier === 'moderation') {
     return 'moderator';
   }
   if (tier === 'designer_global') {

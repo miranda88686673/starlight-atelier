@@ -119,35 +119,57 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
 
     createStudioLighting(scene, { isSoftware: bundle.isSoftware });
 
-    // Pedestal de boutique com acabamento em ouro brilhante para VIP ou cinza polido padrão
-    const pedestalGeo = new THREE.CylinderGeometry(0.68, 0.74, 0.05, 48);
-    const pedestalMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(isVip ? '#2D2314' : '#E5E0DA'),
-      roughness: isVip ? 0.18 : 0.32,
-      metalness: isVip ? 0.82 : 0.05,
-      clearcoat: 0.5,
-      clearcoatRoughness: 0.15,
-      emissive: new THREE.Color(isVip ? '#F59E0B' : '#000000'),
-      emissiveIntensity: isVip ? 0.15 : 0,
-    });
-    const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
-    pedestal.position.y = -0.025;
-    pedestal.receiveShadow = true;
-    scene.add(pedestal);
+    // Pedestal de boutique multi-estágio com acabamento em ouro brilhante 24K para VIP ou mármore cinza polido padrão
+    const pedestalGroup = new THREE.Group();
+    scene.add(pedestalGroup);
 
+    // 1. Plinto de base chanfrado
+    const baseGeo = new THREE.CylinderGeometry(0.72, 0.77, 0.038, 48);
+    const baseMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(isVip ? '#241B10' : '#DDD7CE'),
+      roughness: isVip ? 0.22 : 0.36,
+      metalness: isVip ? 0.84 : 0.04,
+      clearcoat: isVip ? 0.6 : 0.3,
+      clearcoatRoughness: 0.18,
+      emissive: new THREE.Color(isVip ? '#D97706' : '#000000'),
+      emissiveIntensity: isVip ? 0.12 : 0,
+    });
+    const basePlinth = new THREE.Mesh(baseGeo, baseMat);
+    basePlinth.position.y = -0.026;
+    basePlinth.receiveShadow = true;
+    pedestalGroup.add(basePlinth);
+
+    // 2. Deck superior chanfrado com relevo sutil
+    const deckGeo = new THREE.CylinderGeometry(0.67, 0.71, 0.018, 48);
+    const deckMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(isVip ? '#3E2D16' : '#ECE7E1'),
+      roughness: isVip ? 0.16 : 0.24,
+      metalness: isVip ? 0.88 : 0.06,
+      clearcoat: isVip ? 0.8 : 0.45,
+      clearcoatRoughness: 0.12,
+      emissive: new THREE.Color(isVip ? '#F59E0B' : '#000000'),
+      emissiveIntensity: isVip ? 0.18 : 0,
+    });
+    const topDeck = new THREE.Mesh(deckGeo, deckMat);
+    topDeck.position.y = -0.005;
+    topDeck.receiveShadow = true;
+    pedestalGroup.add(topDeck);
+
+    // 3. Friso metálico perimetral chanfrado (Ouro radiante para VIP / Prata titânio para normal)
     const rimRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.7, 0.014, 10, 48),
+      new THREE.TorusGeometry(0.69, 0.012, 12, 48),
       new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(isVip ? '#FDE047' : '#94A3B8'),
-        roughness: 0.15,
-        metalness: 0.92,
-        emissive: new THREE.Color(isVip ? '#EAB308' : '#334155'),
-        emissiveIntensity: isVip ? 0.45 : 0.05,
+        color: new THREE.Color(isVip ? '#FDE047' : '#CBD5E1'),
+        roughness: 0.12,
+        metalness: 0.94,
+        clearcoat: 0.7,
+        emissive: new THREE.Color(isVip ? '#EAB308' : '#64748B'),
+        emissiveIntensity: isVip ? 0.42 : 0.06,
       })
     );
     rimRing.rotation.x = Math.PI / 2;
     rimRing.position.y = 0.002;
-    scene.add(rimRing);
+    pedestalGroup.add(rimRing);
 
     const w = container.clientWidth || 320;
     const h = container.clientHeight || 430;
@@ -341,7 +363,7 @@ export const Avatar3DViewport: React.FC<Avatar3DViewportProps> = ({
       disposeObject3D(scene);
       bundle.dispose();
     };
-  }, [backgroundHex, hasBackgroundImage]);
+  }, [backgroundHex, hasBackgroundImage, isVip]);
 
   // Reconstrói AvatarAssemblyGroup via loadBaseAvatarWithFallback quando muda gênero, tom de pele ou URL base
   useEffect(() => {

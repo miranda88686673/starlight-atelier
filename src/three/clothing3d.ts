@@ -24,12 +24,13 @@ function createHairMaterial(item: ClothingItem): THREE.MeshPhysicalMaterial {
   const finish = item.threeSpec?.finish || 'cotton';
   const mat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(base),
-    roughness: finish === 'crystal' ? 0.2 : finish === 'silk' ? 0.3 : 0.42,
-    metalness: finish === 'crystal' ? 0.28 : 0.05,
-    sheen: 0.8,
-    sheenRoughness: 0.35,
+    roughness: finish === 'crystal' ? 0.12 : finish === 'silk' ? 0.22 : 0.36,
+    metalness: finish === 'crystal' ? 0.28 : 0.04,
+    sheen: 0.88,
+    sheenRoughness: 0.32,
     sheenColor: new THREE.Color(hi),
-    clearcoat: finish === 'crystal' ? 0.65 : 0.18,
+    clearcoat: finish === 'crystal' ? 0.82 : 0.24,
+    clearcoatRoughness: 0.22,
   });
   if (item.threeSpec?.emissiveIntensity && item.threeSpec.emissiveIntensity > 0) {
     mat.emissive = new THREE.Color(hi);
@@ -1077,11 +1078,12 @@ function makeGarmentMat(item: ClothingItem, useSecondary = false): THREE.MeshPhy
 function makeTrimMat(item: ClothingItem): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(item.accentColor || '#D4AF37'),
-    roughness: 0.2,
-    metalness: 0.9,
-    clearcoat: 0.5,
+    roughness: 0.16,
+    metalness: 0.92,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.15,
     emissive: new THREE.Color(item.accentColor || '#D4AF37'),
-    emissiveIntensity: item.isLegendary ? 0.35 : 0.06,
+    emissiveIntensity: item.isLegendary ? 0.35 : 0.05,
   });
 }
 
