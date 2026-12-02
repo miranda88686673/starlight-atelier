@@ -1200,7 +1200,9 @@ export interface RoomDef {
 export interface RoomAvatarPresence {
   clientId: string;
   accountId?: string;
+  userId?: string;
   username: string;
+  displayName?: string;
   role: UserRole;
   staffRoleTier?: StaffRoleTier;
   isVip?: boolean;
@@ -1211,12 +1213,20 @@ export interface RoomAvatarPresence {
   /** Cargo oficial de Suporte na sala oficial atual (recebe emblema S dourado brilhante) */
   isRoomSupport?: boolean;
   roomId: RoomId;
+  currentRoomId?: RoomId;
+  status?: 'online' | 'offline' | 'in_room';
   /** Coordenada horizontal em percentual da largura do palco (8..92) */
   x: number;
   /** Coordenada vertical em percentual da altura do palco (walkMinY..walkMaxY) */
   y: number;
   /** Rotação 3D no eixo Y em radianos para sincronização precisa entre jogadores */
   rotY?: number;
+  /** Vetor de posição 3D no mundo Three.js (metros) para sincronização sem saltos */
+  position?: { x: number; y: number; z: number };
+  /** Vetores de rotação 3D */
+  rotation?: { yaw: number; x?: number; y?: number; z?: number };
+  /** Animação ativa do avatar */
+  animation?: 'idle' | 'walk' | 'run' | 'dance' | 'emote' | 'sit';
   facing: 'left' | 'right';
   isSeated?: boolean;
   /** Modo atual de movimentação/ação ultra sincronizado em tempo real */
@@ -1225,6 +1235,15 @@ export interface RoomAvatarPresence {
   activeDanceId?: DanceAnimationId;
   /** Timestamp do último pulo para sincronizar arco 3D entre jogadores */
   lastJumpAt?: number;
+  /** Configuração completa de avatar e roupas sincronizada na nuvem */
+  avatarConfig?: {
+    gender?: AvatarGender;
+    skinTone?: SkinToneId;
+    equipped?: EquippedOutfit;
+    faceCustomization?: AvatarFaceCustomization;
+    customAvatarUrl?: string;
+    avatarDisplayMode?: AvatarDisplayMode;
+  };
   equipped: EquippedOutfit;
   skinTone: SkinToneId;
   avatarGender: AvatarGender;

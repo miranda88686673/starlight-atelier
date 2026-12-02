@@ -1070,7 +1070,7 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
 
     // Adiciona ou atualiza avatares presentes
     for (const p of presences) {
-      const world = roomPctToWorld(p.x, p.y);
+      const world = p.position ? { x: p.position.x, z: p.position.z } : roomPctToWorld(p.x, p.y);
       const sig = `${p.avatarGender}|${p.skinTone}|${JSON.stringify(p.equipped || {})}|${JSON.stringify(p.faceCustomization || null)}`;
       const existing = avatarsMapRef.current.get(p.clientId);
 
@@ -1093,9 +1093,11 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
         const initialRotY =
           typeof p.rotY === 'number' && Number.isFinite(p.rotY)
             ? p.rotY
-            : p.facing === 'left'
-              ? -Math.PI * 0.15
-              : Math.PI * 0.15;
+            : typeof p.rotation?.yaw === 'number' && Number.isFinite(p.rotation.yaw)
+              ? p.rotation.yaw
+              : p.facing === 'left'
+                ? -Math.PI * 0.15
+                : Math.PI * 0.15;
         const resolvedRotY = existing ? existing.rotY : initialRotY;
         const hasRecentJump = Boolean(p.lastJumpAt && Date.now() - p.lastJumpAt < 1500);
         rig.root.position.set(curX, 0, curZ);
@@ -1111,7 +1113,12 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
           tgtX: world.x,
           tgtZ: world.z,
           rotY: resolvedRotY,
-          tgtRotY: typeof p.rotY === 'number' && Number.isFinite(p.rotY) ? p.rotY : undefined,
+          tgtRotY:
+            typeof p.rotY === 'number' && Number.isFinite(p.rotY)
+              ? p.rotY
+              : typeof p.rotation?.yaw === 'number'
+                ? p.rotation.yaw
+                : undefined,
           isSeated: Boolean(p.isSeated),
           moveMode: p.moveMode,
           activeDanceId: p.activeDanceId,
@@ -1127,7 +1134,11 @@ export const Room3DViewport: React.FC<Room3DViewportProps> = ({
         existing.tgtX = world.x;
         existing.tgtZ = world.z;
         existing.tgtRotY =
-          typeof p.rotY === 'number' && Number.isFinite(p.rotY) ? p.rotY : undefined;
+          typeof p.rotY === 'number' && Number.isFinite(p.rotY)
+            ? p.rotY
+            : typeof p.rotation?.yaw === 'number'
+              ? p.rotation.yaw
+              : undefined;
         existing.isSeated = Boolean(p.isSeated);
         existing.moveMode = p.moveMode;
         existing.activeDanceId = p.activeDanceId;

@@ -99,6 +99,7 @@ import {
   removeStaffMember,
   resetAccountAndWorld,
   resolvePublicProfileSummary,
+  savePlayerProgress,
   toggleItemInEquippedOutfit,
   toggleUserVipStatus,
   unequipIncompatibleClothes,
@@ -106,6 +107,7 @@ import {
   updateAccountStaffAssignment,
   updateStaffProfileByAdmin,
 } from './utils/storage';
+import { isBackendApiAvailable } from './utils/apiClient';
 import { logStaffAction } from './core/security/AuditLogger';
 import { hasRolePermission, resolveCoreStaffRole } from './core/security/RoleGuard';
 import { resolveLegendarySaleStatus } from './data/catalog';
@@ -705,6 +707,22 @@ export default function App() {
       return {
         ok: false,
         message: 'Apenas o Administrador Geral pode entregar itens diretamente.',
+      };
+    }
+    if (!isBackendApiAvailable()) {
+      const targetAcc = getAccountByIdOrUsername(undefined, targetAccountIdOrUsername);
+      const targetId = targetAcc?.id || currentUser.id;
+      const targetProg = loadPlayerProgress(targetId);
+      const nextInv = Array.from(new Set([...targetProg.ownedItemIds, itemId]));
+      const nextProg: PlayerProgressState = { ...targetProg, ownedItemIds: nextInv };
+      savePlayerProgress(targetId, nextProg);
+      if (targetId === currentUser.id) {
+        setPlayerState(nextProg);
+      }
+      soundEngine.playPurchase();
+      return {
+        ok: true,
+        message: `Relíquia/peça entregue com sucesso no guarda-roupa de @${targetAcc?.username ?? targetAccountIdOrUsername}.`,
       };
     }
     try {

@@ -7,6 +7,7 @@ import {
   remove,
   serverTimestamp,
   set,
+  update,
   type Database,
   type DatabaseReference,
   type Unsubscribe,
@@ -17,6 +18,7 @@ import {
   sendRoomMessageToFirestore,
   subscribeRoomMessagesFromFirestore,
 } from '../firebase';
+import { roomPctToWorld, worldToRoomPct } from '../three/roomScenes3d';
 import type {
   RoomAvatarPresence,
   RoomChatMessage,
@@ -199,7 +201,7 @@ export function getEstimatedServerNow(): number {
 
 /**
  * Publica ou atualiza a presença do jogador na sala no Firebase RTDB,
- * sincronizando ID/nome, posição X/Y, rotação 3D (`rotY`), animação e visual.
+ * sincronizando ID/nome, posição X/Y/Z, rotação 3D (`yaw`/`rotY`), animação e avatarConfig completo.
  */
 export async function publishRoomPlayerPresence(
   roomId: RoomId,
@@ -212,7 +214,8 @@ export async function publishRoomPlayerPresence(
   if (db) {
     const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
     const safeClient = sanitizeRtdbKey(presence.clientId, 'cli');
-    const playerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
+    const playerRef = ref(db, `rooms/${safeRoom}/players/${safeClient}`);
+    const userRef = ref(db, `users/${safeClient}`);
 
     try {
       if (activePresenceRef && activePresenceRef.toString() !== playerRef.toString()) {
@@ -224,22 +227,86 @@ export async function publishRoomPlayerPresence(
         activePresenceRef = playerRef;
       }
 
+      // Limpeza imediata ao desconectar: remove avatar para evitar fantasmas
       await onDisconnect(playerRef).remove().catch(() => undefined);
+      void onDisconnect(userRef).update({
+        status: 'offline',
+        currentRoomId: '',
+        updatedAt: getEstimatedServerNow(),
+      }).catch(() => undefined);
+
+      const world = roomPctToWorld(presence.x, presence.y);
+      const resolvedRotY =
+        typeof presence.rotY === 'number' && Number.isFinite(presence.rotY)
+          ? Number(presence.rotY.toFixed(3))
+          : presence.facing === 'left'
+            ? -0.47
+            : 0.47;
+
+      const resolvedAnimation =
+        presence.moveMode === 'run'
+          ? 'run'
+          : presence.moveMode === 'walk'
+            ? 'walk'
+            : presence.moveMode === 'dance'
+              ? 'dance'
+              : (presence.animation || 'idle');
+
+      const avatarConfig = {
+        gender: presence.avatarGender,
+        skinTone: presence.skinTone,
+        equipped: presence.equipped || {},
+        faceCustomization: presence.faceCustomization,
+        customAvatarUrl: presence.customAvatarUrl,
+        avatarDisplayMode: presence.avatarDisplayMode,
+      };
 
       const payload = stripUndefinedDeep({
         ...presence,
+        clientId: safeClient,
+        userId: presence.accountId || safeClient,
+        username: presence.username,
+        displayName: presence.displayName || presence.username,
         roomId: normRoom,
-        rotY:
-          typeof presence.rotY === 'number' && Number.isFinite(presence.rotY)
-            ? Number(presence.rotY.toFixed(3))
-            : presence.facing === 'left'
-              ? -0.47
-              : 0.47,
+        currentRoomId: normRoom,
+        status: 'online',
+        rotY: resolvedRotY,
+        position: {
+          x: typeof presence.position?.x === 'number' ? presence.position.x : Number(world.x.toFixed(3)),
+          y: typeof presence.position?.y === 'number' ? presence.position.y : 0,
+          z: typeof presence.position?.z === 'number' ? presence.position.z : Number(world.z.toFixed(3)),
+        },
+        rotation: {
+          yaw: resolvedRotY,
+          x: 0,
+          y: resolvedRotY,
+          z: 0,
+        },
+        animation: resolvedAnimation,
+        avatarConfig,
         lastSeen: getEstimatedServerNow(),
         serverUpdatedAt: serverTimestamp(),
       });
 
       await set(playerRef, payload);
+
+      // Sincroniza também a coleção única users/{userId} na nuvem
+      void set(userRef, stripUndefinedDeep({
+        id: safeClient,
+        userId: safeClient,
+        username: presence.username,
+        displayName: presence.displayName || presence.username,
+        role: presence.role,
+        staffRoleTier: presence.staffRoleTier,
+        isVip: presence.isVip,
+        level: presence.level ?? 1,
+        avatarConfig,
+        currentRoomId: normRoom,
+        status: 'online',
+        updatedAt: getEstimatedServerNow(),
+        serverUpdatedAt: serverTimestamp(),
+      })).catch(() => undefined);
+
       notifyDiagnostics({
         connected: true,
         mode: 'rtdb',
@@ -281,7 +348,8 @@ export async function removeRoomPlayerPresence(
 
   const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
   const safeClient = sanitizeRtdbKey(clientId, 'cli');
-  const playerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
+  const playerRef = ref(db, `rooms/${safeRoom}/players/${safeClient}`);
+  const userRef = ref(db, `users/${safeClient}`);
 
   if (activePresenceRef && activePresenceRef.toString() === playerRef.toString()) {
     activePresenceRef = null;
@@ -290,6 +358,11 @@ export async function removeRoomPlayerPresence(
   try {
     await onDisconnect(playerRef).cancel().catch(() => undefined);
     await remove(playerRef);
+    void update(userRef, {
+      status: 'offline',
+      currentRoomId: '',
+      updatedAt: getEstimatedServerNow(),
+    }).catch(() => undefined);
   } catch (err) {
     handleRtdbError('removeRoomPlayerPresence', err);
   }
@@ -321,8 +394,8 @@ export function subscribeRoomPlayers(
 
   const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
   const safeClient = sanitizeRtdbKey(localClientId, 'cli');
-  const playersRef = ref(db, `nocturne_rooms/${safeRoom}/players`);
-  const myPlayerRef = ref(db, `nocturne_rooms/${safeRoom}/players/${safeClient}`);
+  const playersRef = ref(db, `rooms/${safeRoom}/players`);
+  const myPlayerRef = ref(db, `rooms/${safeRoom}/players/${safeClient}`);
   const connectedRef = ref(db, '.info/connected');
 
   let unsubPlayers: Unsubscribe = () => undefined;
@@ -357,7 +430,7 @@ export function subscribeRoomPlayers(
     unsubPlayers = onValue(
       playersRef,
       (snap) => {
-        const val = snap.val() as Record<string, RoomAvatarPresence & { serverUpdatedAt?: number }> | null;
+        const val = snap.val() as Record<string, RoomAvatarPresence & { serverUpdatedAt?: number; avatarConfig?: Record<string, unknown> }> | null;
         if (!val || typeof val !== 'object') {
           notifyDiagnostics({ playerCount: 1, roomId: normRoom });
           onPlayersChanged([]);
@@ -382,9 +455,52 @@ export function subscribeRoomPlayers(
             continue;
           }
 
+          // Hidrata avatarConfig da nuvem se fornecido
+          const cfg = rawEntry.avatarConfig;
+          const resolvedGender = (cfg?.gender as RoomAvatarPresence['avatarGender']) || rawEntry.avatarGender || 'feminino';
+          const resolvedSkinTone = (cfg?.skinTone as RoomAvatarPresence['skinTone']) || rawEntry.skinTone || 'pessego';
+          const resolvedEquipped = (cfg?.equipped as RoomAvatarPresence['equipped']) || rawEntry.equipped || {};
+          const resolvedFaceCustomization = (cfg?.faceCustomization as RoomAvatarPresence['faceCustomization']) || rawEntry.faceCustomization;
+          const resolvedCustomAvatarUrl = (cfg?.customAvatarUrl as string) || rawEntry.customAvatarUrl;
+          const resolvedDisplayMode = (cfg?.avatarDisplayMode as RoomAvatarPresence['avatarDisplayMode']) || rawEntry.avatarDisplayMode;
+
+          // Hidrata coordenadas se apenas 3D foi enviado
+          let rx = typeof rawEntry.x === 'number' ? rawEntry.x : 50;
+          let ry = typeof rawEntry.y === 'number' ? rawEntry.y : 50;
+          if (rawEntry.position && (typeof rawEntry.x !== 'number' || typeof rawEntry.y !== 'number')) {
+            const pct = worldToRoomPct(rawEntry.position.x, rawEntry.position.z);
+            rx = pct.x;
+            ry = pct.y;
+          }
+
+          const resolvedRotY =
+            typeof rawEntry.rotY === 'number'
+              ? rawEntry.rotY
+              : rawEntry.rotation?.yaw ?? (rawEntry.facing === 'left' ? -0.47 : 0.47);
+
+          const resolvedMoveMode =
+            rawEntry.animation === 'run'
+              ? 'run'
+              : rawEntry.animation === 'walk'
+                ? 'walk'
+                : rawEntry.animation === 'dance'
+                  ? 'dance'
+                  : rawEntry.moveMode || 'idle';
+
           list.push({
             ...rawEntry,
             roomId: normRoom,
+            currentRoomId: normRoom,
+            x: rx,
+            y: ry,
+            rotY: resolvedRotY,
+            moveMode: resolvedMoveMode,
+            avatarGender: resolvedGender,
+            skinTone: resolvedSkinTone,
+            equipped: resolvedEquipped,
+            faceCustomization: resolvedFaceCustomization,
+            customAvatarUrl: resolvedCustomAvatarUrl,
+            avatarDisplayMode: resolvedDisplayMode,
             lastSeen: localNow,
           });
         }
@@ -445,7 +561,7 @@ export async function publishRoomChatMessage(
   if (db && message.id && message.text) {
     const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
     const safeMsgId = sanitizeRtdbKey(message.id, `msg_${Date.now()}`);
-    const msgRef = ref(db, `nocturne_rooms/${safeRoom}/messages/${safeMsgId}`);
+    const msgRef = ref(db, `rooms/${safeRoom}/messages/${safeMsgId}`);
 
     try {
       const payload = stripUndefinedDeep({
@@ -486,7 +602,7 @@ export async function clearRoomChatMessagesRtdb(roomId: RoomId): Promise<void> {
   if (!db || !normRoom) return;
   const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
   try {
-    await remove(ref(db, `nocturne_rooms/${safeRoom}/messages`));
+    await remove(ref(db, `rooms/${safeRoom}/messages`));
   } catch (err) {
     handleRtdbError('clearRoomChatMessagesRtdb', err);
   }
@@ -505,7 +621,7 @@ export function subscribeRoomChatMessages(
   if (db) {
     const safeRoom = sanitizeRtdbKey(normRoom, 'sala-principal');
     const msgsQuery = query(
-      ref(db, `nocturne_rooms/${safeRoom}/messages`),
+      ref(db, `rooms/${safeRoom}/messages`),
       limitToLast(80),
     );
 
@@ -563,7 +679,7 @@ export async function publishRoomDjTrackRtdb(
   const db = getSafeRtdb();
   if (!db || !roomId) return;
   const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
-  const djRef = ref(db, `nocturne_rooms/${safeRoom}/djTrack`);
+  const djRef = ref(db, `rooms/${safeRoom}/djTrack`);
   try {
     if (!track) {
       await remove(djRef);
@@ -582,7 +698,7 @@ export function subscribeRoomDjTrackRtdb(
   const db = getSafeRtdb();
   if (!db || !roomId) return () => undefined;
   const safeRoom = sanitizeRtdbKey(roomId, 'lounge_party');
-  const djRef = ref(db, `nocturne_rooms/${safeRoom}/djTrack`);
+  const djRef = ref(db, `rooms/${safeRoom}/djTrack`);
   try {
     return onValue(
       djRef,
@@ -611,7 +727,7 @@ export async function publishCustomRoomRtdb(room: RoomDef): Promise<void> {
   if (!db || !room?.id) return;
   const safeRoom = sanitizeRtdbKey(room.id, `room_${Date.now()}`);
   try {
-    await set(ref(db, `nocturne_custom_rooms/${safeRoom}`), stripUndefinedDeep(room));
+    await set(ref(db, `custom_rooms/${safeRoom}`), stripUndefinedDeep(room));
   } catch (err) {
     handleRtdbError('publishCustomRoomRtdb', err);
   }
@@ -622,8 +738,8 @@ export async function removeCustomRoomRtdb(roomId: RoomId): Promise<void> {
   if (!db || !roomId) return;
   const safeRoom = sanitizeRtdbKey(roomId, 'room');
   try {
-    await remove(ref(db, `nocturne_custom_rooms/${safeRoom}`));
-    await remove(ref(db, `nocturne_rooms/${safeRoom}`));
+    await remove(ref(db, `custom_rooms/${safeRoom}`));
+    await remove(ref(db, `rooms/${safeRoom}`));
   } catch (err) {
     handleRtdbError('removeCustomRoomRtdb', err);
   }
@@ -636,7 +752,7 @@ export function subscribeCustomRoomsRtdb(
   if (!db) return () => undefined;
   try {
     return onValue(
-      ref(db, 'nocturne_custom_rooms'),
+      ref(db, 'custom_rooms'),
       (snap) => {
         const val = snap.val() as Record<string, RoomDef> | null;
         if (!val || typeof val !== 'object') {
@@ -658,7 +774,7 @@ export function subscribeCustomRoomsRtdb(
 }
 
 /**
- * Publica e sincroniza o perfil e avatar do usuário na nuvem (`nocturne_users/{userId}`).
+ * Publica e sincroniza o perfil e avatar do usuário na nuvem (`users/{userId}`).
  */
 export async function publishCloudUserProfile(
   userId: string,
@@ -667,7 +783,7 @@ export async function publishCloudUserProfile(
   const db = getSafeRtdb();
   if (!db || !userId) return false;
   const safeId = sanitizeRtdbKey(userId, 'usr');
-  const userRef = ref(db, `nocturne_users/${safeId}`);
+  const userRef = ref(db, `users/${safeId}`);
   try {
     const payload = stripUndefinedDeep({
       ...profile,
@@ -688,7 +804,7 @@ export async function publishCloudUserProfile(
 }
 
 /**
- * Assina em tempo real o perfil de um usuário na nuvem (`nocturne_users/{userId}`).
+ * Assina em tempo real o perfil de um usuário na nuvem (`users/{userId}`).
  */
 export function subscribeCloudUserProfile(
   userId: string,
@@ -700,7 +816,7 @@ export function subscribeCloudUserProfile(
     return () => undefined;
   }
   const safeId = sanitizeRtdbKey(userId, 'usr');
-  const userRef = ref(db, `nocturne_users/${safeId}`);
+  const userRef = ref(db, `users/${safeId}`);
   try {
     return onValue(
       userRef,
@@ -720,7 +836,7 @@ export function subscribeCloudUserProfile(
 }
 
 /**
- * Gerencia amizades na nuvem (`nocturne_friends/{userId}/{friendId}`).
+ * Gerencia amizades na nuvem (`friends/{userId}/{friendId}`).
  */
 export async function publishCloudFriendRelation(
   userId: string,
@@ -731,7 +847,7 @@ export async function publishCloudFriendRelation(
   if (!db || !userId || !friendId) return false;
   const safeUser = sanitizeRtdbKey(userId, 'usr');
   const safeFriend = sanitizeRtdbKey(friendId, 'friend');
-  const friendRef = ref(db, `nocturne_friends/${safeUser}/${safeFriend}`);
+  const friendRef = ref(db, `friends/${safeUser}/${safeFriend}`);
   try {
     await set(friendRef, stripUndefinedDeep({
       ...friendData,
@@ -753,7 +869,7 @@ export async function removeCloudFriendRelation(
   if (!db || !userId || !friendId) return false;
   const safeUser = sanitizeRtdbKey(userId, 'usr');
   const safeFriend = sanitizeRtdbKey(friendId, 'friend');
-  const friendRef = ref(db, `nocturne_friends/${safeUser}/${safeFriend}`);
+  const friendRef = ref(db, `friends/${safeUser}/${safeFriend}`);
   try {
     await remove(friendRef);
     return true;
@@ -764,7 +880,7 @@ export async function removeCloudFriendRelation(
 }
 
 /**
- * Assina a lista de amigos e status em tempo real (`nocturne_friends/{userId}`).
+ * Assina a lista de amigos e status em tempo real (`friends/{userId}`).
  */
 export function subscribeCloudFriends(
   userId: string,
@@ -776,7 +892,7 @@ export function subscribeCloudFriends(
     return () => undefined;
   }
   const safeUser = sanitizeRtdbKey(userId, 'usr');
-  const friendsRef = ref(db, `nocturne_friends/${safeUser}`);
+  const friendsRef = ref(db, `friends/${safeUser}`);
   try {
     return onValue(
       friendsRef,

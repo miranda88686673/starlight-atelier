@@ -99,7 +99,7 @@ import {
   updateOfficialRoomSettings,
   upsertAvatarPresence,
 } from '../utils/realtime';
-import { resilientApiRequest } from '../utils/apiClient';
+import { isBackendApiAvailable, resilientApiRequest } from '../utils/apiClient';
 import {
   clearRoomMessagesInFirestore,
   sendRoomMessageToFirestore,
@@ -144,7 +144,9 @@ import {
   isPrimaryAdminAccount,
   isVipAccount,
   loadAccounts,
+  loadPlayerProgress,
   normalizeUsername,
+  savePlayerProgress,
 } from '../utils/storage';
 import { ChatBox, ChatModCapability } from './ChatBox';
 import { ProfileAvatar } from './ProfileAvatar';
@@ -1748,6 +1750,25 @@ export const RoomView: React.FC<RoomViewProps> = ({
     }
     if (!isInfiniteAdminAccount(currentUser) && playerState.starcoins < emp.wage) {
       setJobFormError(`Saldo insuficiente (${playerState.starcoins.toLocaleString('pt-BR')} AM) para pagar ${emp.wage.toLocaleString('pt-BR')} AM.`);
+      return;
+    }
+
+    if (!isBackendApiAvailable()) {
+      const currentProg = loadPlayerProgress(currentUser.id, currentUser.avatarGender);
+      const nextProg = {
+        ...currentProg,
+        starcoins: Math.max(0, currentProg.starcoins - emp.wage),
+      };
+      savePlayerProgress(currentUser.id, nextProg);
+      const updatedEmployees = (activeRoom.employees || []).map((e) =>
+        e.username === emp.username ? { ...e, lastPaidAt: Date.now() } : e,
+      );
+      const updatedSnap = updateCustomRoomEmployees(activeRoom.id, updatedEmployees, channelRef.current);
+      setSnapshot(updatedSnap);
+      setJobPayFeedback(
+        `Salário de ${emp.wage.toLocaleString('pt-BR')} AM pago com sucesso para ${emp.username}!`,
+      );
+      soundEngine.playPurchase();
       return;
     }
 
@@ -3737,6 +3758,31 @@ export const RoomView: React.FC<RoomViewProps> = ({
           )}
 
           <div className="mt-4 relative w-full overflow-hidden rounded-xl border border-[#DFD8CE]">
+            {/* HUD Multiplayer no canto superior do palco 3D */}
+            <div className="absolute top-3 right-3 z-30 flex items-center gap-2 bg-black/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/15 text-xs font-medium text-white shadow-xl pointer-events-none select-none">
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    multiplayerDiag.connected
+                      ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse'
+                      : 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]'
+                  }`}
+                />
+                <span className="font-semibold text-[11px] sm:text-xs">
+                  {multiplayerDiag.connected ? 'Online (Firebase)' : 'Offline (Local)'}
+                </span>
+              </span>
+              <span className="text-white/20">|</span>
+              <span className="text-purple-300 font-bold truncate max-w-[110px] sm:max-w-[190px] text-[11px] sm:text-xs">
+                {activeRoom.name}
+              </span>
+              <span className="text-white/20">|</span>
+              <span className="flex items-center gap-1 text-white/90 font-medium text-[11px] sm:text-xs">
+                <Users className="w-3.5 h-3.5 text-pink-400" />
+                <span>{enrichedAvatarsInRoom.length} {enrichedAvatarsInRoom.length === 1 ? 'online' : 'online'}</span>
+              </span>
+            </div>
+
             {stageViewMode === '3d' ? (
               <Room3DViewport
                 room={activeRoom}

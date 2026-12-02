@@ -35,10 +35,12 @@ import type {
 } from '../types/game';
 import { useGlobalState } from '../core/state/GlobalStateManager';
 import { subscribeRemoteSync } from '../core/state/socketBridge';
-import { resolveCoreStaffRole } from '../core/security/RoleGuard';
 import { isPrimaryAdminAccount, normalizeUsername, toggleBotRoamRooms } from '../utils/storage';
 import { readRoomsSnapshot } from '../utils/realtime';
-import { resilientApiRequest } from '../utils/apiClient';
+import { isBackendApiAvailable, resilientApiRequest } from '../utils/apiClient';
+import { saveTicketToFirestore } from '../firebase';
+import { notifyRemoteSupportTickets } from '../core/state/socketBridge';
+import { resolveCoreStaffRole } from '../core/security/RoleGuard';
 import { triggerAutoTicketReplyIfAdminBotEnabled } from '../utils/botAiClient';
 import { StaffDirectory, type StaffBotEditorPayload } from './StaffDirectory';
 import { TicketMessageBubble } from './TicketMessageBubble';
@@ -315,6 +317,45 @@ export const ModPanel: React.FC<ModPanelProps> = ({
         subject: (newSubject.trim() || text).slice(0, 90),
         messages: [firstMsg],
       };
+
+      if (!isBackendApiAvailable()) {
+        const localTicketId = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const localTicket: SupportTicket = {
+          id: localTicketId,
+          requesterAccountId: currentUser.id,
+          requesterUsername: currentUser.username,
+          email: currentUser.email,
+          category: newCategory,
+          serverRegion: currentUser.serverRegion || 'BR',
+          subject: (newSubject.trim() || text).slice(0, 90),
+          status: 'open',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          messages: [firstMsg],
+        };
+        void saveTicketToFirestore(localTicket);
+        try {
+          const raw = window.localStorage.getItem('starlight_support_tickets_v1');
+          const existing = raw ? JSON.parse(raw) : [];
+          const updated = [localTicket, ...(Array.isArray(existing) ? existing : [])];
+          window.localStorage.setItem('starlight_support_tickets_v1', JSON.stringify(updated));
+          notifyRemoteSupportTickets(updated);
+        } catch {
+          // Silencioso
+        }
+        setSelectedTicketId(localTicket.id);
+        setNewSubject('');
+        setTicketInput('');
+        setTicketFeedback(
+          `Ticket #${localTicket.id} criado e salvo! Você e o Community Manager podem visualizar todo o histórico.`,
+        );
+        await refreshSupportTickets();
+        void triggerAutoTicketReplyIfAdminBotEnabled(localTicket).then(() =>
+          void refreshSupportTickets(),
+        );
+        return;
+      }
+
       const data = await resilientApiRequest<{
         ok?: boolean;
         ticket?: SupportTicket;
@@ -353,6 +394,41 @@ export const ModPanel: React.FC<ModPanelProps> = ({
     if (!text) return;
     setTicketBusy(true);
     try {
+      if (!isBackendApiAvailable()) {
+        const newMsg: SupportChatMessage = {
+          id: `inapp_p_${Date.now()}`,
+          senderRole: 'player',
+          sender: 'user',
+          senderName: currentUser.displayName || currentUser.username,
+          text,
+          createdAt: Date.now(),
+        };
+        const updatedTicket: SupportTicket = {
+          ...activeTicket,
+          updatedAt: Date.now(),
+          status: 'open',
+          messages: [...activeTicket.messages, newMsg],
+        };
+        void saveTicketToFirestore(updatedTicket);
+        try {
+          const raw = window.localStorage.getItem('starlight_support_tickets_v1');
+          const existing = raw ? JSON.parse(raw) : [];
+          const updated = (Array.isArray(existing) ? existing : []).map((t: SupportTicket) =>
+            t.id === updatedTicket.id ? updatedTicket : t,
+          );
+          window.localStorage.setItem('starlight_support_tickets_v1', JSON.stringify(updated));
+          notifyRemoteSupportTickets(updated);
+        } catch {
+          // Silencioso
+        }
+        setReplyInput('');
+        await refreshSupportTickets();
+        void triggerAutoTicketReplyIfAdminBotEnabled(updatedTicket).then(() =>
+          void refreshSupportTickets(),
+        );
+        return;
+      }
+
       const data = await resilientApiRequest<{ ok?: boolean; error?: string }>(
         `/api/support/tickets/${encodeURIComponent(activeTicket.id)}/reply`,
         {

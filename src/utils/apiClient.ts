@@ -18,10 +18,22 @@ export interface ApiRequestOptions<TBody = unknown> {
 
 export type BackendApiStatus = 'unknown' | 'available' | 'unavailable';
 
+export function isStaticDeployment(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return (
+    host.includes('vercel.app') ||
+    host.includes('web.app') ||
+    host.includes('firebaseapp.com') ||
+    host.includes('github.io')
+  );
+}
+
 let backendApiStatus: BackendApiStatus =
-  typeof import.meta !== 'undefined' &&
-  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_ENABLE_BACKEND_API === 'false'
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ?.VITE_ENABLE_BACKEND_API === 'false') ||
+  isStaticDeployment()
     ? 'unavailable'
     : 'unknown';
 
@@ -37,7 +49,10 @@ export function markBackendApiUnavailable(): void {
 
 export async function probeBackendApi(): Promise<boolean> {
   if (backendApiStatus === 'available') return true;
-  if (backendApiStatus === 'unavailable') return false;
+  if (backendApiStatus === 'unavailable' || isStaticDeployment()) {
+    backendApiStatus = 'unavailable';
+    return false;
+  }
   if (typeof fetch === 'undefined') {
     backendApiStatus = 'unavailable';
     return false;

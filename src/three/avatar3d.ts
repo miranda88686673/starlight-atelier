@@ -99,8 +99,8 @@ export function getAvatarMetrics(gender: AvatarGender): AvatarRigMetrics {
       chestW: 0.164,
       chestDepth: 0.104,
       waistW: 0.122,
-      hipW: 0.120,
-      hipX: 0.078,
+      hipW: 0.132,
+      hipX: 0.075,
       torsoH: 0.405,
       thighLen: 0.355,
       calfLen: 0.315,
@@ -118,8 +118,8 @@ export function getAvatarMetrics(gender: AvatarGender): AvatarRigMetrics {
       chestW: 0.142,
       chestDepth: 0.098,
       waistW: 0.106,
-      hipW: 0.134,
-      hipX: 0.077,
+      hipW: 0.136,
+      hipX: 0.075,
       torsoH: 0.394,
       thighLen: 0.352,
       calfLen: 0.312,
@@ -137,7 +137,7 @@ export function getAvatarMetrics(gender: AvatarGender): AvatarRigMetrics {
     chestDepth: 0.094,
     waistW: 0.087,
     hipW: 0.146,
-    hipX: 0.076,
+    hipX: 0.075,
     torsoH: 0.382,
     thighLen: 0.348,
     calfLen: 0.308,
@@ -148,26 +148,80 @@ export function getAvatarMetrics(gender: AvatarGender): AvatarRigMetrics {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Funções utilitárias de suavização orgânica & costura perfeita de normais
+// ---------------------------------------------------------------------------
+
+function smooth01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-5, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function gaussian2D(dx: number, dy: number, sx: number, sy: number): number {
+  const a = dx / Math.max(1e-5, sx);
+  const b = dy / Math.max(1e-5, sy);
+  return Math.exp(-(a * a + b * b));
+}
+
+function catmullRomValue(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    0.5 *
+    (2 * p1 +
+      (-p0 + p2) * t +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+  );
+}
+
+/** Garante que as bordas fechadas em theta = 0 / 2PI tenham exatamente a mesma normal */
+function weldSeamNormals(geo: THREE.BufferGeometry, rows: number, stride: number): void {
+  const norm = geo.attributes.normal;
+  if (!norm) return;
+  const segR = stride - 1;
+  for (let r = 0; r < rows; r++) {
+    const i0 = r * stride;
+    const i1 = r * stride + segR;
+    const nx = norm.getX(i0) + norm.getX(i1);
+    const ny = norm.getY(i0) + norm.getY(i1);
+    const nz = norm.getZ(i0) + norm.getZ(i1);
+    const len = Math.hypot(nx, ny, nz) || 1;
+    norm.setXYZ(i0, nx / len, ny / len, nz / len);
+    norm.setXYZ(i1, nx / len, ny / len, nz / len);
+  }
+  norm.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Cabeça Orgânica de Alta Resolução & Amostrador Unificado de Superfície
+// ---------------------------------------------------------------------------
+
 const HEAD_PROFILE_NY = [-1.0, -0.94, -0.78, -0.52, -0.20, 0.12, 0.44, 0.74, 0.93, 1.0];
-const HEAD_PROFILE_R_MALE = [0.0, 0.36, 0.68, 0.89, 0.98, 1.0, 0.98, 0.85, 0.56, 0.0];
-const HEAD_PROFILE_R_FEM = [0.0, 0.28, 0.56, 0.80, 0.96, 1.0, 0.98, 0.85, 0.56, 0.0];
+const HEAD_PROFILE_R_MALE = [0.0, 0.36, 0.67, 0.88, 0.975, 1.0, 0.975, 0.85, 0.56, 0.0];
+const HEAD_PROFILE_R_FEM = [0.0, 0.29, 0.57, 0.80, 0.955, 1.0, 0.975, 0.85, 0.56, 0.0];
 
 function sampleHeadProfileRadiusRatio(ny: number, gender: AvatarGender): number {
   const clamped = Math.max(-1, Math.min(1, ny));
   const table = gender === 'masculino' ? HEAD_PROFILE_R_MALE : HEAD_PROFILE_R_FEM;
-  for (let i = 0; i < HEAD_PROFILE_NY.length - 1; i++) {
+  const last = HEAD_PROFILE_NY.length - 1;
+  for (let i = 0; i < last; i++) {
     const y0 = HEAD_PROFILE_NY[i];
     const y1 = HEAD_PROFILE_NY[i + 1];
     if (clamped >= y0 && clamped <= y1) {
       const t = (clamped - y0) / (y1 - y0);
-      return THREE.MathUtils.lerp(table[i], table[i + 1], t);
+      const r0 = table[Math.max(0, i - 1)];
+      const r1 = table[i];
+      const r2 = table[i + 1];
+      const r3 = table[Math.min(last, i + 2)];
+      return Math.max(0, catmullRomValue(r0, r1, r2, r3, t));
     }
   }
   return 0;
 }
 
 /**
- * Calcula um ponto exato sobre (ou deslocado externamente da) superfície do crânio 3D.
+ * Calcula um ponto exato sobre (ou deslocado externamente da) superfície orgânica do crânio 3D.
  * phi = 0 é frente (+Z), ±PI/2 laterais (±X), ±PI nuca (-Z).
  * ny ∈ [-1, +1] vai do queixo (-1) ao topo do crânio (+1).
  */
@@ -184,153 +238,1205 @@ export function sampleHeadSurfacePoint(
   const isNeutral = gender === 'neutro';
   const baseRatio = sampleHeadProfileRadiusRatio(ny, gender);
   const horizFactor = Math.sqrt(Math.max(0, 1 - ny * ny));
-  const r = Math.max(0, baseRatio * headRadius + radialOffset * horizFactor);
 
+  // Modulação facial anatômica suave (órbitas oculares, maçãs do rosto, ponte nasal, arco supraciliar e queixo)
+  let facialDepthDelta = 0;
+  const absPhi = Math.abs(phi);
+  if (absPhi < 1.35) {
+    // Recesso orbital suave para profundidade real dos olhos e pálpebras
+    const eyePhi = 0.45;
+    const eyeSocket =
+      gaussian2D(absPhi - eyePhi, ny - 0.085, 0.23, 0.145) * (isMale ? 0.0056 : 0.0050);
+    // Suave arco da sobrancelha
+    const browRidge =
+      gaussian2D(absPhi - eyePhi * 0.85, ny - 0.27, 0.34, 0.11) * (isMale ? 0.0030 : 0.0016);
+    // Maçã do rosto arredondada logo abaixo da órbita
+    const cheekbone =
+      gaussian2D(absPhi - 0.54, ny + 0.14, 0.28, 0.18) * (isMale ? 0.0032 : 0.0042);
+    // Suave volume do filtro / área da boca para que os lábios abracem a face
+    const muzzle = gaussian2D(absPhi, ny + 0.48, 0.38, 0.24) * 0.0038;
+    // Queixo delicadamente projetado e arredondado
+    const chin = gaussian2D(absPhi, ny + 0.84, 0.32, 0.14) * (isMale ? 0.0042 : 0.0028);
+
+    facialDepthDelta = browRidge + cheekbone + muzzle + chin - eyeSocket;
+  }
+
+  const r = Math.max(0, baseRatio * headRadius + radialOffset * horizFactor);
   let x = r * Math.sin(phi);
   const y = ny * headHalfH + Math.max(0, ny) * radialOffset;
   let z = r * Math.cos(phi);
 
   if (z >= 0) {
-    z *= 0.88;
+    z *= 0.89;
+    const frontFaceMask = Math.max(0, Math.cos(Math.min(Math.PI * 0.5, absPhi * 1.05)));
     if (ny < -0.15 && ny > -0.95) {
-      z += 0.005 * Math.max(0, 1 - Math.abs(x) / headRadius);
+      z += 0.0045 * frontFaceMask;
     }
+    z += facialDepthDelta * (0.4 + 0.6 * frontFaceMask);
   } else {
-    z *= 1.02;
+    z *= 1.03;
   }
 
-  if (ny < -0.18 && ny > -0.78) {
-    const jawFactor = isMale ? 1.06 : isNeutral ? 1.0 : 0.94;
-    x *= jawFactor;
+  if (ny < -0.18 && ny > -0.82) {
+    const jawStrength = smooth01(-0.82, -0.52, ny) * (1 - smooth01(-0.34, -0.18, ny));
+    const jawMul = isMale ? 1.045 : isNeutral ? 1.0 : 0.95;
+    x *= THREE.MathUtils.lerp(1.0, jawMul, jawStrength);
   }
 
   return target.set(x, y, z);
 }
 
 /**
- * Gera geometria de cabeça esculpida fiel ao contorno 2D de MeDollSvg:
- * - Masculino: fronte firme, mandíbula angular na metade inferior e queixo definido
- * - Feminino/Neutro: oval delicado com afunilamento suave até o queixo
+ * Gera cabeça orgânica indexada de alta resolução com contorno perfeitamente suave,
+ * sem quinas de baixa resolução nem costura normal traseira.
  */
 export function createSculptedHeadGeometry(
   headRadius: number,
   headHalfH: number,
   gender: AvatarGender
 ): THREE.BufferGeometry {
-  const isMale = gender === 'masculino';
-  const isNeutral = gender === 'neutro';
-  const rTable = isMale ? HEAD_PROFILE_R_MALE : HEAD_PROFILE_R_FEM;
+  const segV = 42;
+  const segPhi = 56;
+  const stride = segPhi + 1;
+  const rows = segV + 1;
 
-  // Perfil vertical de baixo (queixo) para cima (topo do crânio)
-  const profile: THREE.Vector2[] = HEAD_PROFILE_NY.map(
-    (ny, idx) => new THREE.Vector2(headRadius * rTable[idx], headHalfH * ny)
-  );
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const p = new THREE.Vector3();
 
-  const geo = new THREE.LatheGeometry(profile, 32);
-  const pos = geo.attributes.position;
-
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i);
-    const y = pos.getY(i);
-    let z = pos.getZ(i);
-
-    const ny = y / headHalfH; // -1 (queixo) a +1 (topo)
-
-    // Profundidade antero-posterior natural do crânio (Z ligeiramente mais longo na parte de trás, face levemente plana)
-    if (z >= 0) {
-      z *= 0.88;
-      // Leve projeção suave do plano facial médio (maçãs do rosto e queixo)
-      if (ny < -0.15 && ny > -0.95) {
-        z += 0.005 * Math.max(0, 1 - Math.abs(x) / headRadius);
-      }
-    } else {
-      z *= 1.02;
+  for (let i = 0; i < rows; i++) {
+    const v = i / segV;
+    // Distribuição cosseno concentra resolução extra perto do queixo e coroa
+    const ny = -Math.cos(v * Math.PI);
+    for (let j = 0; j <= segPhi; j++) {
+      const u = j / segPhi;
+      const phi = -Math.PI + u * Math.PI * 2;
+      sampleHeadSurfacePoint(ny, phi, headRadius, headHalfH, gender, 0, p);
+      positions.push(p.x, p.y, p.z);
+      uvs.push(u, v);
     }
-
-    // Mandíbula masculina levemente mais angulosa nos lados inferiores; feminina oval suave
-    if (ny < -0.18 && ny > -0.78) {
-      const jawFactor = isMale ? 1.06 : isNeutral ? 1.0 : 0.94;
-      x *= jawFactor;
-    }
-
-    pos.setXYZ(i, x, y, z);
   }
 
+  for (let i = 0; i < rows - 1; i++) {
+    for (let j = 0; j < segPhi; j++) {
+      const v00 = i * stride + j;
+      const v01 = v00 + 1;
+      const v10 = (i + 1) * stride + j;
+      const v11 = v10 + 1;
+      indices.push(v00, v01, v11);
+      indices.push(v00, v11, v10);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
+  weldSeamNormals(geo, rows, stride);
   return geo;
 }
 
+// ---------------------------------------------------------------------------
+// 2. Amostradores Orgânicos de Corpo & Membros (Compartilhados com Clothing3D)
+// ---------------------------------------------------------------------------
+
 /**
- * Cria geometria 3D para lábios idêntica ao desenho 2D (arco do cupido feminino / lábio fechado masculino).
+ * Amostra a superfície do tronco/pescoço contínuo no espaço local de `torso` (Y=0 na cintura inferior -> Y=torsoH+0.095 no submental).
+ * theta = 0 aponta para frente (+Z), theta = +PI/2 direita (+X), ±PI costas (-Z).
+ */
+export function sampleTorsoBodyPoint(
+  yTorso: number,
+  theta: number,
+  m: AvatarRigMetrics,
+  radialOffset = 0,
+  target = new THREE.Vector3()
+): THREE.Vector3 {
+  const isMale = m.gender === 'masculino';
+  const isNeutral = m.gender === 'neutro';
+  const isFemale = m.gender === 'feminino';
+
+  const neckR = isMale ? 0.044 : isNeutral ? 0.036 : 0.030;
+  const neckH = isMale ? 0.072 : 0.076;
+  const neckStartY = m.torsoH - 0.008;
+  const maxHeadOverlapY = neckStartY + neckH + 0.024;
+
+  const y = Math.max(-0.085, Math.min(maxHeadOverlapY, yTorso));
+  const cosT = Math.cos(theta);
+  const sinT = Math.sin(theta);
+
+  // Curva S natural da coluna vertebral (lombar suave, escápulas atrás, pescoço alinhado aos côndilos occipitais)
+  const nyTorso = y / m.torsoH;
+  const spineZ =
+    0.0052 * Math.sin(Math.max(-0.2, Math.min(1.05, nyTorso)) * Math.PI * 1.45) +
+    0.0022 * smooth01(neckStartY - 0.02, neckStartY + neckH, y);
+
+  let rx = 0.05;
+  let rz = 0.04;
+
+  if (y < 0) {
+    // Continuidade suave com a pélvis superior (y ∈ [-0.085..0])
+    const t = smooth01(-0.085, 0, y);
+    const rPelvisMidX = m.hipW * 0.99;
+    const rWaistBaseX = m.waistW * (isMale ? 0.97 : 1.0);
+    rx = THREE.MathUtils.lerp(rPelvisMidX, rWaistBaseX, t);
+    rz = rx * (isMale ? 0.68 : 0.70);
+  } else if (y <= m.torsoH * 0.87) {
+    // Cintura -> Caixa Torácica -> Ombros (interpolação Catmull-Rom anatômica)
+    const u = y / (m.torsoH * 0.87);
+    const knots = isMale
+      ? [m.waistW * 0.97, m.waistW * 0.985, m.chestW * 0.98, m.shoulderHalfW * 0.90]
+      : isNeutral
+        ? [m.waistW * 1.0, m.waistW * 0.94, m.chestW * 0.99, m.shoulderHalfW * 0.87]
+        : [m.waistW * 1.01, m.waistW * 0.90, m.chestW * 1.0, m.shoulderHalfW * 0.86];
+
+    if (u <= 0.333) {
+      rx = catmullRomValue(knots[0], knots[0], knots[1], knots[2], u * 3);
+    } else if (u <= 0.666) {
+      rx = catmullRomValue(knots[0], knots[1], knots[2], knots[3], (u - 0.333) * 3);
+    } else {
+      rx = catmullRomValue(knots[1], knots[2], knots[3], knots[3], (u - 0.666) * 3);
+    }
+    const baseZRatio = isMale ? 0.66 : isNeutral ? 0.67 : 0.69;
+    rz = rx * THREE.MathUtils.lerp(baseZRatio, isMale ? 0.62 : 0.64, smooth01(0.45, 1.0, u));
+  } else if (y <= neckStartY + 0.018) {
+    // Trapézio & transição contínua para a base do pescoço (zero degrau de ombro)
+    const t = smooth01(m.torsoH * 0.87, neckStartY + 0.018, y);
+    const shX = m.shoulderHalfW * (isMale ? 0.90 : 0.86);
+    const shZ = shX * (isMale ? 0.62 : 0.64);
+    const neckBaseX = neckR * 1.22;
+    const neckBaseZ = neckR * 1.08;
+    rx = THREE.MathUtils.lerp(shX, neckBaseX, Math.pow(t, 0.72));
+    rz = THREE.MathUtils.lerp(shZ, neckBaseZ, Math.pow(t, 0.78));
+  } else {
+    // Coluna cervical afilando suavemente e abrindo levemente sob a base mandibular/occipital para inserção contínua
+    const t = smooth01(neckStartY + 0.018, maxHeadOverlapY, y);
+    const profile =
+      t < 0.62
+        ? THREE.MathUtils.lerp(1.22, 0.96, smooth01(0, 0.62, t))
+        : THREE.MathUtils.lerp(0.96, 1.08, smooth01(0.62, 1.0, t));
+    rx = neckR * profile;
+    rz = neckR * profile * 0.95;
+  }
+
+  // Escultura anatômica sobre o raio frontal/dorsal (peitoral/busto, dorso, clavícula)
+  let contourBoost = 0;
+  if (y > 0 && y < m.torsoH * 0.96) {
+    if (cosT > 0) {
+      // Peitoral masculino ou contorno de busto feminino/neutro
+      const absAngle = Math.abs(theta);
+      if (isMale) {
+        const pecLobe = gaussian2D(absAngle - 0.56, nyTorso - 0.67, 0.44, 0.16);
+        const sternumGroove = gaussian2D(absAngle, nyTorso - 0.66, 0.14, 0.14) * 0.003;
+        contourBoost += pecLobe * 0.011 - sternumGroove;
+      } else {
+        const bustAmp = isFemale ? 0.018 : 0.007;
+        const bustLobe = gaussian2D(absAngle - 0.52, nyTorso - 0.59, 0.36, 0.13);
+        contourBoost += bustLobe * bustAmp;
+      }
+      // Clavícula sutil
+      const clavRidge = gaussian2D(absAngle - 0.55, nyTorso - 0.89, 0.52, 0.048);
+      contourBoost += clavRidge * 0.0032;
+    } else {
+      // Sulco lombar suave e arredondamento escapular nas costas
+      const backAngle = Math.abs(Math.abs(theta) - Math.PI);
+      const spineFurrow = gaussian2D(backAngle, nyTorso - 0.48, 0.18, 0.36) * 0.0042;
+      const scapulae = gaussian2D(backAngle - 0.52, nyTorso - 0.72, 0.34, 0.16) * 0.0045;
+      contourBoost += scapulae - spineFurrow;
+    }
+  }
+
+  // Volume glúteo e abdominal suave se y < 0.02
+  if (y < 0.02 && cosT < 0) {
+    const backAngle = Math.abs(Math.abs(theta) - Math.PI);
+    const glute = gaussian2D(backAngle - 0.44, (y + 0.075) / 0.095, 0.42, 0.55);
+    contourBoost += glute * (isFemale ? 0.016 : isNeutral ? 0.011 : 0.008);
+  }
+
+  const finalRx = Math.max(0.01, rx + radialOffset);
+  const finalRz = Math.max(0.01, rz + radialOffset + contourBoost);
+
+  // Leve achatamento fisiológico do tronco (super-elipse sutil para caixa torácica natural)
+  const sqRatio = y > neckStartY + 0.01 ? 1.0 : 0.96;
+  const x = sinT * finalRx * (1 + (1 - sqRatio) * cosT * cosT);
+  const z = cosT * finalRz + spineZ;
+
+  return target.set(x, y, z);
+}
+
+/**
+ * Amostra a pélvis/quadril contínuo no espaço local de `pelvis` (y ∈ [-0.028 .. +0.105]).
+ */
+export function samplePelvisBodyPoint(
+  yPelvis: number,
+  theta: number,
+  m: AvatarRigMetrics,
+  radialOffset = 0,
+  target = new THREE.Vector3()
+): THREE.Vector3 {
+  const yTorso = yPelvis - 0.085;
+  sampleTorsoBodyPoint(yTorso, theta, m, radialOffset, target);
+  target.y = yPelvis;
+  // Encaixe pélvico arredondado em sela anatômica (sem ponta cônica entre as pernas)
+  if (yPelvis < 0.010) {
+    const t = smooth01(-0.032, 0.010, yPelvis);
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    const pinchX = THREE.MathUtils.lerp(0.84, 1.0, t);
+    const pinchZ = THREE.MathUtils.lerp(0.76, 1.0, t);
+    const saddleIndent = (1 - Math.abs(sinT)) * (1 - t) * 0.012;
+    target.x *= pinchX;
+    target.z = target.z * pinchZ - Math.sign(cosT || 1) * saddleIndent * 0.35;
+  }
+  return target;
+}
+
+/**
+ * Amostra a secção anatômica do braço contínuo no espaço local de `upperArm` (y ∈ [0.025 .. -(upperArmLen + forearmLen)]).
+ */
+export function sampleArmBodyPoint(
+  side: -1 | 1,
+  yFromShoulder: number,
+  theta: number,
+  m: AvatarRigMetrics,
+  radialOffset = 0,
+  target = new THREE.Vector3()
+): THREE.Vector3 {
+  const isMale = m.gender === 'masculino';
+  const isNeutral = m.gender === 'neutro';
+  const armR = isMale ? 0.0365 : isNeutral ? 0.0305 : 0.0255;
+
+  const totalArmLen = m.upperArmLen + m.forearmLen;
+  const u = Math.max(0, Math.min(1, -yFromShoulder / totalArmLen));
+  const uElbow = m.upperArmLen / totalArmLen;
+
+  let rx = armR;
+  let rz = armR;
+
+  if (yFromShoulder > 0) {
+    // Calota anatômica do deltoide deslizando suavemente para dentro do trapézio/ombro
+    const domeT = Math.min(1, yFromShoulder / (armR * 1.02));
+    const domeR = Math.sqrt(Math.max(0.04, 1 - domeT * domeT)) * 1.05;
+    rx = armR * domeR;
+    rz = armR * domeR * 0.96;
+  } else if (u <= uElbow) {
+    // Braço superior: deltoide cheio -> bíceps/tríceps -> cotovelo anatômico
+    const t = u / uElbow;
+    const deltoid = 1.06 * Math.exp(-Math.pow(t / 0.24, 2)) * 0.12;
+    const bicep = Math.sin(t * Math.PI) * (isMale ? 0.06 : 0.025);
+    const taper = THREE.MathUtils.lerp(1.04, 0.82, Math.pow(t, 1.05));
+    const factor = taper + deltoid + bicep;
+    rx = armR * factor * 0.96;
+    rz = armR * factor * 1.02;
+  } else {
+    // Antebraço: volume do braquiorradial -> punho oval alinhado perfeitamente à base da palma
+    const t = (u - uElbow) / Math.max(1e-4, 1 - uElbow);
+    const muscle = Math.sin(Math.pow(t, 0.65) * Math.PI) * (isMale ? 0.09 : 0.05);
+    const taper = THREE.MathUtils.lerp(0.82, 0.61, Math.pow(t, 0.92));
+    rx = armR * (taper + muscle);
+    rz = armR * (taper * 0.80 + muscle * 0.86);
+  }
+
+  const cosT = Math.cos(theta);
+  const sinT = Math.sin(theta);
+
+  // Encaixe medial da calota deltoide sobre o trapézio para eliminar ressaltos quando o braço gira
+  const medialTuck = yFromShoulder > -0.008
+    ? -side * smooth01(-0.008, armR * 0.96, yFromShoulder) * armR * 0.62
+    : 0;
+
+  return target.set(
+    sinT * Math.max(0.006, rx + radialOffset) + medialTuck,
+    yFromShoulder,
+    cosT * Math.max(0.006, rz + radialOffset)
+  );
+}
+
+/**
+ * Amostra a secção anatômica da perna contínua no espaço local de `thigh` (y ∈ [0.032 .. -(thighLen + calfLen)]).
+ */
+export function sampleLegBodyPoint(
+  side: -1 | 1,
+  yFromHip: number,
+  theta: number,
+  m: AvatarRigMetrics,
+  radialOffset = 0,
+  target = new THREE.Vector3()
+): THREE.Vector3 {
+  const isMale = m.gender === 'masculino';
+  const isNeutral = m.gender === 'neutro';
+  const thighTopR = isMale ? 0.0565 : isNeutral ? 0.0585 : 0.0605;
+  const totalLegLen = m.thighLen + m.calfLen;
+  const u = Math.max(0, Math.min(1, -yFromHip / totalLegLen));
+  const uKnee = m.thighLen / totalLegLen;
+
+  let rx = thighTopR;
+  let rz = thighTopR;
+  let xCenterOffset = 0;
+  let zCenterOffset = 0;
+
+  if (yFromHip > 0) {
+    // Encaixe orgânico do quadril fechando suavemente dentro da pélvis
+    const t = smooth01(0, 0.036, yFromHip);
+    const scale = Math.sqrt(Math.max(0.08, 1 - t * t * 0.78));
+    rx = thighTopR * scale;
+    rz = thighTopR * scale * 0.96;
+    xCenterOffset = -side * 0.011 * t;
+  } else if (u <= uKnee) {
+    const t = u / uKnee;
+    // Coxa anatômica: volume superior cheio + quadríceps à frente + afunilamento suave no joelho
+    const base = catmullRomValue(
+      thighTopR * 1.0,
+      thighTopR * 0.98,
+      thighTopR * 0.81,
+      thighTopR * 0.70,
+      t
+    );
+    const quadBoost = Math.sin(t * Math.PI) * 0.0035 * Math.max(0, Math.cos(theta));
+    rx = base * 0.98;
+    rz = base * 1.02 + quadBoost;
+    zCenterOffset = Math.sin(t * Math.PI) * 0.003;
+  } else {
+    const t = (u - uKnee) / Math.max(1e-4, 1 - uKnee);
+    // Joelho -> Panturrilha muscular atrás -> Tornozelo esbelto
+    const base = catmullRomValue(
+      thighTopR * 0.70,
+      thighTopR * 0.75,
+      thighTopR * 0.57,
+      thighTopR * 0.44,
+      t
+    );
+    // Saliência anatômica da panturrilha atrás (-Z) em t ≈ 0.33
+    const calfBelly = gaussian2D(t - 0.33, 0, 0.22, 1) * (isMale ? 0.009 : 0.0075);
+    const backBias = Math.max(0, -Math.cos(theta)) * calfBelly;
+    rx = base * 0.94;
+    rz = base * 1.02 + backBias;
+    zCenterOffset = -calfBelly * 0.42;
+  }
+
+  const sinT = Math.sin(theta);
+  const cosT = Math.cos(theta);
+
+  return target.set(
+    sinT * Math.max(0.008, rx + radialOffset) + xCenterOffset,
+    yFromHip,
+    cosT * Math.max(0.008, rz + radialOffset) + zCenterOffset
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 3. Orelhas, Nariz, Lábios Curvos, Mãos com 5 Dedos & Pés Anatômicos Esculpidos
+// ---------------------------------------------------------------------------
+
+/** Orelha anatômica esculpida com hélice e concha suave integrada à lateral do crânio */
+function createSculptedEarGeometry(headRadius: number, side: -1 | 1): THREE.BufferGeometry {
+  const segU = 20; // ao longo da hélice C
+  const segV = 12; // contorno do lóbulo à concha
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const stride = segV + 1;
+
+  const h = headRadius * 0.34;
+  const w = headRadius * 0.14;
+  const depth = headRadius * 0.085;
+
+  for (let i = 0; i <= segU; i++) {
+    const u = i / segU;
+    // Arco da base do lóbulo (u=0) -> topo da hélice (u=0.65) -> raiz anterior (u=1)
+    const ang = THREE.MathUtils.lerp(-Math.PI * 0.62, Math.PI * 0.72, u);
+    const helixY = Math.sin(ang) * h * (u < 0.35 ? 0.92 : 1.0);
+    const helixZ = -Math.cos(ang) * w * (0.85 + 0.22 * Math.sin(u * Math.PI));
+
+    for (let j = 0; j <= segV; j++) {
+      const v = j / segV;
+      // v=0: borda interna encaixada na cabeça; v=0.5: hélice externa; v=1.0: volta pela concha interna
+      const profileAng = v * Math.PI * 2;
+      const tubeR = depth * 0.46 * (0.65 + 0.35 * Math.sin(u * Math.PI));
+      const lateralOut = side * (0.45 + 0.55 * Math.sin(profileAng * 0.5)) * depth * 0.85;
+      const radialIn = Math.cos(profileAng) * tubeR * 0.65;
+
+      const x = lateralOut - side * 0.004;
+      const y = helixY + Math.sin(ang) * radialIn;
+      const z = helixZ - Math.cos(ang) * radialIn;
+
+      positions.push(x, y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  for (let i = 0; i < segU; i++) {
+    for (let j = 0; j < segV; j++) {
+      const v00 = i * stride + j;
+      const v01 = v00 + 1;
+      const v10 = (i + 1) * stride + j;
+      const v11 = v10 + 1;
+      if (side === 1) {
+        indices.push(v00, v01, v11);
+        indices.push(v00, v11, v10);
+      } else {
+        indices.push(v00, v11, v01);
+        indices.push(v00, v10, v11);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  weldSeamNormals(geo, segU + 1, stride);
+  return geo;
+}
+
+/** Nariz esculpido contínuo (dorso suave, ponta arredondada e asas nasais integradas à pele) */
+function createSculptedNoseMesh(
+  style: AvatarFaceCustomization['noseStyle'],
+  skinMat: THREE.Material,
+  skinShadowMat: THREE.Material,
+  headHalfH: number
+): THREE.Group {
+  const grp = new THREE.Group();
+  const rows = 16;
+  const cols = 16;
+  const stride = cols + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const lengthY = headHalfH * 0.27;
+  const bridgeW = style === 'delicado' ? 0.0044 : style === 'arredondado' ? 0.0062 : 0.0052;
+  const tipW = style === 'delicado' ? 0.0072 : style === 'arredondado' ? 0.0102 : 0.0084;
+  const tipProj = style === 'reto' ? 0.0142 : style === 'arredondado' ? 0.0148 : 0.0128;
+
+  for (let i = 0; i <= rows; i++) {
+    const v = i / rows; // 0 = raiz entre olhos, 0.76 = ponta, 1 = base/columela afundando no filtro
+    const y = THREE.MathUtils.lerp(lengthY * 0.56, -lengthY * 0.46, v);
+
+    let proj = 0;
+    if (v <= 0.76) {
+      const t = v / 0.76;
+      proj = THREE.MathUtils.lerp(0.0035, tipProj, Math.pow(t, style === 'reto' ? 0.86 : 1.05));
+    } else {
+      const t = (v - 0.76) / 0.24;
+      proj = THREE.MathUtils.lerp(tipProj, 0.001, smooth01(0, 1, t));
+    }
+
+    const wingFlare = gaussian2D(v - 0.78, 0, 0.14, 1) * tipW;
+    const widthX =
+      THREE.MathUtils.lerp(bridgeW, tipW * 0.76, smooth01(0, 0.76, v)) *
+        (1 - 0.55 * smooth01(0.84, 1.0, v)) +
+      wingFlare * 0.42;
+
+    for (let j = 0; j <= cols; j++) {
+      const u = j / cols;
+      // u ∈ [0..1] varre da bochecha esquerda (-PI/2) pela crista frontal (0) até bochecha direita (+PI/2)
+      const angle = (u - 0.5) * Math.PI;
+      const x = Math.sin(angle) * widthX;
+      // Bordas laterais (|angle| -> PI/2) mergulham suavemente na pele facial (-0.0035) para eliminar emendas
+      const edgeTuck = Math.pow(Math.abs(Math.sin(angle)), 1.55) * 0.0036;
+      const z = Math.cos(angle) * proj - edgeTuck;
+
+      positions.push(x, y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < cols; j++) {
+      const v00 = i * stride + j;
+      const v01 = v00 + 1;
+      const v10 = (i + 1) * stride + j;
+      const v11 = v10 + 1;
+      indices.push(v00, v10, v11);
+      indices.push(v00, v11, v01);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const noseMesh = new THREE.Mesh(geo, skinMat);
+  noseMesh.castShadow = true;
+  grp.add(noseMesh);
+
+  // Sombreamento anatômico sutil das narinas sob a ponta do nariz
+  for (const side of [-1, 1]) {
+    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.0021, 8, 6), skinShadowMat);
+    nostril.scale.set(1.25, 0.55, 0.85);
+    nostril.position.set(side * tipW * 0.46, -lengthY * 0.34, tipProj * 0.38);
+    grp.add(nostril);
+  }
+
+  return grp;
+}
+
+/**
+ * Lábios 3D curvos e integrados à anatomia facial inferior (com arco do cupido e comissuras suaves).
  */
 function createLipsMesh(
   isMale: boolean,
   isNeutral: boolean,
   lipMat: THREE.Material,
   creaseMat: THREE.Material,
-  headHalfH: number
+  headHalfH: number,
+  headRadius: number
 ): THREE.Group {
   const grp = new THREE.Group();
-  const w = isMale ? 0.0245 : 0.024;
+  const halfW = isMale ? 0.0235 : 0.0225;
+  const cols = 28;
+  const rows = 14;
+  const stride = rows + 1;
 
-  const lipShape = new THREE.Shape();
-  if (isMale) {
-    // M132.5,107.5 Q140,105.5 147.5,107.5 Q144,111.5 140,111.5 Q136,111.5 132.5,107.5 Z
-    lipShape.moveTo(-w, 0);
-    lipShape.quadraticCurveTo(0, 0.0048, w, 0);
-    lipShape.quadraticCurveTo(w * 0.52, -0.0075, 0, -0.0078);
-    lipShape.quadraticCurveTo(-w * 0.52, -0.0075, -w, 0);
-  } else {
-    // Arco do cupido acentuado + lábio inferior cheio: M132,107 Q136,104.2 140,106.2 Q144,104.2 148,107 Q144,112.4 140,112.4 Q136,112.4 132,107 Z
-    lipShape.moveTo(-w, 0);
-    lipShape.quadraticCurveTo(-w * 0.5, 0.0075, 0, 0.0028);
-    lipShape.quadraticCurveTo(w * 0.5, 0.0075, w, 0);
-    lipShape.quadraticCurveTo(w * 0.52, -0.0098, 0, -0.0102);
-    lipShape.quadraticCurveTo(-w * 0.52, -0.0098, -w, 0);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let j = 0; j <= cols; j++) {
+    const u = j / cols;
+    const xNorm = u * 2 - 1; // -1..+1
+    const absX = Math.abs(xNorm);
+    const x = xNorm * halfW;
+
+    // A curvatura envolve o rosto acompanhando a face em direção aos cantos (-Z)
+    const cornerBackZ = -(x * x) / (headRadius * 1.35);
+    // Cantos da boca afilam suavemente até zerar dentro da pele
+    const taper = Math.pow(Math.max(0, 1 - absX * absX), 0.72);
+
+    // Arco do cupido superior & linha média
+    const cupidsDip = isMale ? 0.0004 : 0.0017;
+    const upperPeak = isMale ? 0.0044 : 0.0062;
+    const upperEdgeY =
+      (upperPeak * (1 - 0.12 * Math.exp(-Math.pow(xNorm * 3.8, 2))) -
+        cupidsDip * Math.exp(-Math.pow(xNorm * 6.5, 2))) *
+      taper;
+
+    const lowerDepth = isMale ? 0.0062 : 0.0084;
+    const lowerEdgeY = -lowerDepth * Math.pow(taper, 0.85);
+
+    const creaseY = -0.0011 * Math.cos(xNorm * Math.PI * 0.5) * taper;
+    const bulgeZ = (isMale ? 0.0045 : 0.0056) * taper;
+
+    for (let i = 0; i <= rows; i++) {
+      const v = i / rows; // 0 = borda superior -> 0.45 = linha de encontro -> 1 = borda inferior
+      let y: number;
+      let zOffset: number;
+
+      if (v <= 0.45) {
+        const s = v / 0.45;
+        y = THREE.MathUtils.lerp(upperEdgeY, creaseY, s);
+        // Perfil arredondado do lábio superior entrando suavemente no sulco da boca
+        zOffset = Math.sin(s * Math.PI * 0.92) * bulgeZ * 0.88 - (s > 0.82 ? 0.0012 * taper : 0);
+      } else {
+        const s = (v - 0.45) / 0.55;
+        y = THREE.MathUtils.lerp(creaseY, lowerEdgeY, s);
+        // Lábio inferior cheio no centro afundando na base
+        zOffset = Math.sin(s * Math.PI * 0.94) * bulgeZ * 1.05 - (s < 0.14 ? 0.0012 * taper : 0);
+      }
+
+      // Bordas extremas (v=0 e v=1) mergulham levemente no rosto para transição contínua
+      const rimSink = v === 0 || v === rows ? -0.0014 : 0;
+      positions.push(x, y, cornerBackZ + zOffset + rimSink);
+      uvs.push(u, v);
+    }
   }
 
-  const lipGeo = new THREE.ExtrudeGeometry(lipShape, {
-    depth: 0.004,
-    bevelEnabled: true,
-    bevelThickness: 0.0025,
-    bevelSize: 0.0018,
-    bevelSegments: 3,
-    curveSegments: 14,
-  });
-  lipGeo.center();
+  for (let j = 0; j < cols; j++) {
+    for (let i = 0; i < rows; i++) {
+      const v00 = j * stride + i;
+      const v01 = v00 + 1;
+      const v10 = (j + 1) * stride + i;
+      const v11 = v10 + 1;
+      indices.push(v00, v01, v11);
+      indices.push(v00, v11, v10);
+    }
+  }
+
+  const lipGeo = new THREE.BufferGeometry();
+  lipGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  lipGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  lipGeo.setIndex(indices);
+  lipGeo.computeVertexNormals();
+
   const lipMesh = new THREE.Mesh(lipGeo, lipMat);
   grp.add(lipMesh);
 
-  // Linha sutil de encontro dos lábios (M133,107.5 Q140,109 147,107.5)
-  const creaseCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-w * 0.92, 0.0004, 0.0034),
-    new THREE.Vector3(0, -0.0018, 0.0046),
-    new THREE.Vector3(w * 0.92, 0.0004, 0.0034),
-  ]);
-  const creaseMesh = new THREE.Mesh(new THREE.TubeGeometry(creaseCurve, 12, 0.00085, 6, false), creaseMat);
+  // Sulco discreto entre lábios seguindo a curvatura facial
+  const creasePts: THREE.Vector3[] = [];
+  for (let k = -4; k <= 4; k++) {
+    const xn = k / 4;
+    const cx = xn * halfW * 0.88;
+    const cz = -(cx * cx) / (headRadius * 1.35) + 0.0022 * Math.max(0.2, 1 - xn * xn);
+    const cy = -0.0011 * (1 - xn * xn);
+    creasePts.push(new THREE.Vector3(cx, cy, cz));
+  }
+  const creaseCurve = new THREE.CatmullRomCurve3(creasePts);
+  const creaseMesh = new THREE.Mesh(
+    new THREE.TubeGeometry(creaseCurve, 14, 0.00065, 6, false),
+    creaseMat
+  );
   grp.add(creaseMesh);
 
-  // Ponto de brilho suave no lábio inferior feminino/neutro
   if (!isMale) {
     const sheenMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.0036, 10, 8),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: isNeutral ? 0.35 : 0.5 })
+      new THREE.SphereGeometry(0.0034, 10, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: isNeutral ? 0.28 : 0.42,
+      })
     );
-    sheenMesh.scale.set(2.1, 0.55, 0.45);
-    sheenMesh.position.set(0, -0.0048, 0.0038);
+    sheenMesh.scale.set(2.0, 0.48, 0.35);
+    sheenMesh.position.set(0, -0.0042, 0.0048);
     grp.add(sheenMesh);
   }
 
-  // Posiciona na curvatura facial exata de y ≈ 108/520 no 2D (-0.54 * headHalfH)
-  grp.position.set(0, -headHalfH * 0.52, 0);
+  grp.position.set(0, -headHalfH * 0.51, 0);
   return grp;
 }
 
-/**
- * Constrói o avatar 3D idêntico ao modelo 2D (MeDollSvg), com olhos amendoados,
- * pálpebras com animação contínua de piscar, nariz fino, lábios com arco do cupido,
- * orelhas esculpidas, mãos de 5 dedos, pés descalços com dedos e cueca/biquíni padrão.
- */
+/** Cria uma tira cutânea curva para pálpebras inferiores/superiores abraçando a curvatura do globo ocular */
+function createEyelidBandGeometry(
+  eyeR: number,
+  xScale: number,
+  yScale: number,
+  zScale: number,
+  isUpper: boolean,
+  thickness = 0.0026
+): THREE.BufferGeometry {
+  const segU = 22;
+  const segV = 6;
+  const stride = segV + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segU; i++) {
+    const u = i / segU;
+    const phi = THREE.MathUtils.lerp(-Math.PI * 0.48, Math.PI * 0.48, u);
+    // Altura e profundidade abraçando o olho amendoado
+    const endTaper = Math.sin(u * Math.PI);
+    const thetaMin = isUpper ? 0.04 : -0.32 * endTaper - 0.05;
+    const thetaMax = isUpper ? 0.42 * endTaper + 0.06 : -0.02;
+
+    for (let j = 0; j <= segV; j++) {
+      const v = j / segV;
+      const theta = THREE.MathUtils.lerp(thetaMin, thetaMax, v);
+      const rBoost = 1.07 + Math.sin(v * Math.PI) * (thickness / Math.max(0.01, eyeR));
+      const x = Math.sin(phi) * Math.cos(theta) * eyeR * xScale * rBoost;
+      const y = Math.sin(theta) * eyeR * yScale * rBoost;
+      const z = Math.cos(phi) * Math.cos(theta) * eyeR * zScale * rBoost;
+      positions.push(x, y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  for (let i = 0; i < segU; i++) {
+    for (let j = 0; j < segV; j++) {
+      const v00 = i * stride + j;
+      const v01 = v00 + 1;
+      const v10 = (i + 1) * stride + j;
+      const v11 = v10 + 1;
+      indices.push(v00, v01, v11);
+      indices.push(v00, v11, v10);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Constrói palma anatômica trapezoidal arredondada + 5 dedos articulados suaves com falanges */
+function buildSculptedHandGeometry(
+  side: -1 | 1,
+  armR: number,
+  boneIndex: number
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const handGripCurl = side === 1 ? 0.44 : 0.20; // Mão direita acolhe o cetro com naturalidade
+
+  // 1. Palma anatômica lofted (sobreposta suavemente ao punho em y=+0.005 até a ponte dos metacarpos)
+  const palmSegY = 11;
+  const palmSegR = 20;
+  const palmStride = palmSegR + 1;
+  const palmLen = armR * 1.85;
+  const pPos: number[] = [];
+  const pUv: number[] = [];
+  const pIdx: number[] = [];
+
+  for (let i = 0; i <= palmSegY; i++) {
+    const v = i / palmSegY; // 0 = junção interna do punho (y=+0.005), 1 = ponte dos nós dos dedos (y=-palmLen)
+    const y = THREE.MathUtils.lerp(0.005, -palmLen, v);
+    // Largura alinhada ao punho (0.61) crescendo suavemente até os nós dos dedos (0.88)
+    const wProfile =
+      v < 0.78
+        ? THREE.MathUtils.lerp(0.61, 0.88, smooth01(0, 0.78, v))
+        : THREE.MathUtils.lerp(0.88, 0.74, smooth01(0.78, 1.0, v));
+    const rx = armR * wProfile;
+    const rz = armR * THREE.MathUtils.lerp(0.49, 0.40, v);
+    const zCurve = Math.sin(v * Math.PI) * 0.0022;
+
+    for (let j = 0; j <= palmSegR; j++) {
+      const u = j / palmSegR;
+      const theta = u * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+
+      // Eminência tenar (músculo da base do polegar no lado medial/palmar)
+      const isThumbSide = sinT * -side > 0.15 && cosT > -0.2;
+      const thenar = isThumbSide ? gaussian2D(v - 0.36, 0, 0.25, 1) * armR * 0.22 : 0;
+
+      // Palma levemente côncava na frente (+Z) e dorso suavemente convexo atrás (-Z)
+      const palmCup = cosT > 0 ? -0.0014 * Math.sin(v * Math.PI) * (1 - sinT * sinT) : 0;
+
+      const x = sinT * (rx + thenar * 0.75) - side * armR * 0.04 * v;
+      const z = cosT * (rz + thenar * 0.55) + zCurve + palmCup;
+      pPos.push(x, y, z);
+      pUv.push(u, v);
+    }
+  }
+  for (let i = 0; i < palmSegY; i++) {
+    for (let j = 0; j < palmSegR; j++) {
+      const v00 = i * palmStride + j;
+      const v01 = v00 + 1;
+      const v10 = (i + 1) * palmStride + j;
+      const v11 = v10 + 1;
+      pIdx.push(v00, v10, v11);
+      pIdx.push(v00, v11, v01);
+    }
+  }
+  const palmGeo = new THREE.BufferGeometry();
+  palmGeo.setAttribute('position', new THREE.Float32BufferAttribute(pPos, 3));
+  palmGeo.setAttribute('uv', new THREE.Float32BufferAttribute(pUv, 2));
+  palmGeo.setIndex(pIdx);
+  palmGeo.computeVertexNormals();
+  weldSeamNormals(palmGeo, palmSegY + 1, palmStride);
+  parts.push(palmGeo);
+
+  // Função interna para loftar um dedo orgânico com 3 falanges, nós sutis e ponta arredondada
+  const makeFingerGeo = (
+    curvePts: THREE.Vector3[],
+    baseR: number,
+    tipR: number
+  ): THREE.BufferGeometry => {
+    const curve = new THREE.CatmullRomCurve3(curvePts);
+    const segL = 14;
+    const segC = 10;
+    const fStride = segC + 1;
+    const fPos: number[] = [];
+    const fUv: number[] = [];
+    const fIdx: number[] = [];
+    const tangent = new THREE.Vector3();
+    const binormal = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    const refVec = new THREE.Vector3(0, 0, 1);
+
+    for (let i = 0; i <= segL; i++) {
+      const t = i / segL;
+      const pt = curve.getPointAt(t);
+      curve.getTangentAt(t, tangent).normalize();
+
+      binormal.crossVectors(refVec, tangent);
+      if (binormal.lengthSq() < 1e-5) binormal.set(1, 0, 0).cross(tangent);
+      binormal.normalize();
+      normal.crossVectors(tangent, binormal).normalize();
+
+      // Volume suave das juntas + afunilamento orgânico até a ponta fechada
+      const knuckle1 = gaussian2D(t - 0.34, 0, 0.08, 1) * baseR * 0.09;
+      const knuckle2 = gaussian2D(t - 0.68, 0, 0.07, 1) * baseR * 0.07;
+      const capTaper = t > 0.86 ? Math.sqrt(Math.max(0.02, 1 - Math.pow((t - 0.86) / 0.14, 2))) : 1;
+      const r = (THREE.MathUtils.lerp(baseR, tipR, Math.pow(t, 0.85)) + knuckle1 + knuckle2) * capTaper;
+
+      for (let j = 0; j <= segC; j++) {
+        const u = j / segC;
+        const ang = u * Math.PI * 2;
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        fPos.push(
+          pt.x + binormal.x * ca * r + normal.x * sa * r * 0.92,
+          pt.y + binormal.y * ca * r + normal.y * sa * r * 0.92,
+          pt.z + binormal.z * ca * r + normal.z * sa * r * 0.92
+        );
+        fUv.push(u, t);
+      }
+    }
+
+    for (let i = 0; i < segL; i++) {
+      for (let j = 0; j < segC; j++) {
+        const v00 = i * fStride + j;
+        const v01 = v00 + 1;
+        const v10 = (i + 1) * fStride + j;
+        const v11 = v10 + 1;
+        fIdx.push(v00, v01, v11);
+        fIdx.push(v00, v11, v10);
+      }
+    }
+    const fGeo = new THREE.BufferGeometry();
+    fGeo.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
+    fGeo.setAttribute('uv', new THREE.Float32BufferAttribute(fUv, 2));
+    fGeo.setIndex(fIdx);
+    fGeo.computeVertexNormals();
+    weldSeamNormals(fGeo, segL + 1, fStride);
+    return fGeo;
+  };
+
+  // Polegar oposto naturalmente para dentro (+Z na palma)
+  const thumbCurl = side === 1 ? 0.36 : 0.18;
+  const thumbPts = [
+    new THREE.Vector3(-side * armR * 0.44, -palmLen * 0.28, armR * 0.24),
+    new THREE.Vector3(-side * armR * 0.72, -palmLen * 0.56, armR * 0.44 + thumbCurl * 0.012),
+    new THREE.Vector3(
+      -side * (armR * 0.78 - thumbCurl * 0.018),
+      -palmLen * 0.84,
+      armR * 0.56 + thumbCurl * 0.028
+    ),
+    new THREE.Vector3(
+      -side * (armR * 0.68 - thumbCurl * 0.026),
+      -palmLen * 1.06,
+      armR * 0.52 + thumbCurl * 0.036
+    ),
+  ];
+  parts.push(makeFingerGeo(thumbPts, armR * 0.22, armR * 0.145));
+
+  // 4 Dedos (Indicador, Médio, Anelar, Mínimo) com 3 falanges e curvatura orgânica progressiva
+  const fingerSpecs = [
+    { xNorm: -0.58, len: 0.033, rBase: 0.175, extraCurl: 0.0 },
+    { xNorm: -0.19, len: 0.038, rBase: 0.180, extraCurl: 0.05 },
+    { xNorm: 0.19, len: 0.035, rBase: 0.168, extraCurl: 0.10 },
+    { xNorm: 0.56, len: 0.027, rBase: 0.148, extraCurl: 0.16 },
+  ];
+
+  for (const spec of fingerSpecs) {
+    const startX = spec.xNorm * armR * 0.92 * -side;
+    const startY = -palmLen * 0.90;
+    const curl = handGripCurl + spec.extraCurl;
+    const splayX = spec.xNorm * 0.003 * -side;
+
+    const p0 = new THREE.Vector3(startX, startY, armR * 0.04);
+    const p1 = new THREE.Vector3(
+      startX + splayX * 0.4,
+      startY - spec.len * 0.38 * Math.cos(curl * 0.35),
+      armR * 0.04 + spec.len * 0.38 * Math.sin(curl * 0.35)
+    );
+    const p2 = new THREE.Vector3(
+      startX + splayX * 0.8,
+      p1.y - spec.len * 0.34 * Math.cos(curl * 0.85),
+      p1.z + spec.len * 0.34 * Math.sin(curl * 0.85)
+    );
+    const p3 = new THREE.Vector3(
+      startX + splayX,
+      p2.y - spec.len * 0.28 * Math.cos(curl * 1.32),
+      p2.z + spec.len * 0.28 * Math.sin(curl * 1.32)
+    );
+    parts.push(makeFingerGeo([p0, p1, p2, p3], armR * spec.rBase, armR * spec.rBase * 0.64));
+  }
+
+  // Merge dos fragmentos da mão com atribuição uniforme de skinIndex/skinWeight no osso da mão
+  return mergeGeometriesWithUniformWeight(parts, boneIndex);
+}
+
+/** Constrói pé descalço anatômico contínuo (tornozelo -> calcanhar -> arco -> peito do pé -> 5 dedos integrados) */
+function buildSculptedFootGeometry(
+  side: -1 | 1,
+  thighTopR: number,
+  footH: number,
+  calfBoneIdx: number,
+  footBoneIdx: number
+): { geometry: THREE.BufferGeometry; skinIndices: number[]; skinWeights: number[] } {
+  const segLen = 18;
+  const segC = 20;
+  const stride = segC + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const skinIndices: number[] = [];
+  const skinWeights: number[] = [];
+
+  // Caminho longitudinal suave: (y=0.015 no tornozelo) -> desce pro calcanhar/sola -> avança até a base dos dedos
+  const ankleR = thighTopR * 0.43;
+
+  // Parte 1: Sola/Calcanhar/Peito do pé contínuo (de Z=-0.036 no calcanhar até Z=+0.088 base dos dedos)
+  for (let i = 0; i <= segLen; i++) {
+    const t = i / segLen; // 0 = calcanhar posterior, 1 = metatarso/base dos dedos
+    const z = THREE.MathUtils.lerp(-0.034, 0.086, t);
+
+    // Largura anatômica do pé: calcanhar estreito -> arco médio -> antepé largo
+    const rx =
+      t < 0.25
+        ? THREE.MathUtils.lerp(0.014, ankleR * 1.05, smooth01(0, 0.25, t))
+        : t < 0.72
+          ? THREE.MathUtils.lerp(ankleR * 1.05, 0.033, smooth01(0.25, 0.72, t))
+          : THREE.MathUtils.lerp(0.033, 0.030, smooth01(0.72, 1.0, t));
+
+    // Altura dorsal e contato firme no topo do pedestal (worldY = +0.0045 quando footH = 0.056 e footWorldY = 0.046)
+    const soleY = -footH + 0.0145 + gaussian2D(t - 0.42, 0, 0.16, 1) * 0.0038; // arco plantar sutil
+    const topY =
+      t < 0.34
+        ? THREE.MathUtils.lerp(-footH + 0.036, 0.004, smooth01(0, 0.34, t))
+        : THREE.MathUtils.lerp(0.004, -footH + 0.0285, smooth01(0.34, 1.0, t));
+
+    const midY = (soleY + topY) * 0.5;
+    const halfH = Math.max(0.0055, (topY - soleY) * 0.5);
+
+    for (let j = 0; j <= segC; j++) {
+      const u = j / segC;
+      const ang = u * Math.PI * 2;
+      const sinA = Math.sin(ang);
+      const cosA = Math.cos(ang);
+
+      const x = sinA * rx - side * 0.002 * smooth01(0.3, 0.9, t);
+      // Sola mais plana embaixo (cosA < 0) e dorso suavemente abaulado em cima (cosA > 0)
+      const yOffset = cosA < 0 ? cosA * halfH * 0.86 : cosA * halfH;
+      const y = midY + yOffset;
+
+      positions.push(x, y, z);
+      uvs.push(u, t);
+
+      // Peso suave no tornozelo (parte alta traseira recebe leve peso da panturrilha)
+      const wCalf = t < 0.38 && cosA > 0 ? 0.35 * (1 - t / 0.38) * cosA : 0;
+      skinIndices.push(footBoneIdx, calfBoneIdx, 0, 0);
+      skinWeights.push(1 - wCalf, wCalf, 0, 0);
+    }
+  }
+
+  for (let i = 0; i < segLen; i++) {
+    for (let j = 0; j < segC; j++) {
+      const v00 = i * stride + j;
+      const v01 = v00 + 1;
+      const v10 = (i + 1) * stride + j;
+      const v11 = v10 + 1;
+      indices.push(v00, v01, v11);
+      indices.push(v00, v11, v10);
+    }
+  }
+
+  const mainGeo = new THREE.BufferGeometry();
+  mainGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  mainGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  mainGeo.setIndex(indices);
+  mainGeo.computeVertexNormals();
+  weldSeamNormals(mainGeo, segLen + 1, stride);
+
+  // Parte 2: 5 dedos esculpidos emergindo do antepé (sem esferas soltas!)
+  const toeGeos: THREE.BufferGeometry[] = [mainGeo];
+  const toeSkinIndices = [...skinIndices];
+  const toeSkinWeights = [...skinWeights];
+
+  for (let t = 0; t < 5; t++) {
+    const isBigToe = t === 0;
+    const xBase = (t - 2) * 0.0115 * -side;
+    const rToe = isBigToe ? 0.0074 : 0.0054 - t * 0.0005;
+    const lenToe = isBigToe ? 0.025 : 0.022 - t * 0.0022;
+    const zStart = 0.081 - t * 0.0030;
+
+    const toeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(xBase, -footH + 0.0205, zStart),
+      new THREE.Vector3(xBase, -footH + 0.0195, zStart + lenToe * 0.55),
+      new THREE.Vector3(xBase - side * 0.001, -footH + 0.0185, zStart + lenToe),
+    ]);
+
+    const tSegL = 7;
+    const tSegC = 8;
+    const tStride = tSegC + 1;
+    const tPos: number[] = [];
+    const tUv: number[] = [];
+    const tIdx: number[] = [];
+    const tan = new THREE.Vector3();
+    const bi = new THREE.Vector3();
+    const nrm = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+
+    for (let i = 0; i <= tSegL; i++) {
+      const k = i / tSegL;
+      const pt = toeCurve.getPointAt(k);
+      toeCurve.getTangentAt(k, tan).normalize();
+      bi.crossVectors(up, tan).normalize();
+      nrm.crossVectors(tan, bi).normalize();
+      const cap = k > 0.72 ? Math.sqrt(Math.max(0.03, 1 - Math.pow((k - 0.72) / 0.28, 2))) : 1;
+      const r = rToe * (0.95 + 0.1 * Math.sin(k * Math.PI)) * cap;
+
+      for (let j = 0; j <= tSegC; j++) {
+        const u = j / tSegC;
+        const a = u * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        tPos.push(
+          pt.x + bi.x * ca * r + nrm.x * sa * r * 0.74,
+          pt.y + bi.y * ca * r + nrm.y * sa * r * 0.74,
+          pt.z + bi.z * ca * r + nrm.z * sa * r * 0.74
+        );
+        tUv.push(u, k);
+        toeSkinIndices.push(footBoneIdx, 0, 0, 0);
+        toeSkinWeights.push(1, 0, 0, 0);
+      }
+    }
+    for (let i = 0; i < tSegL; i++) {
+      for (let j = 0; j < tSegC; j++) {
+        const v00 = i * tStride + j;
+        const v01 = v00 + 1;
+        const v10 = (i + 1) * tStride + j;
+        const v11 = v10 + 1;
+        tIdx.push(v00, v01, v11);
+        tIdx.push(v00, v11, v10);
+      }
+    }
+    const tGeo = new THREE.BufferGeometry();
+    tGeo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+    tGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tUv, 2));
+    tGeo.setIndex(tIdx);
+    tGeo.computeVertexNormals();
+    weldSeamNormals(tGeo, tSegL + 1, tStride);
+    toeGeos.push(tGeo);
+  }
+
+  return {
+    geometry: mergeBufferGeometries(toeGeos),
+    skinIndices: toeSkinIndices,
+    skinWeights: toeSkinWeights,
+  };
+}
+
+function mergeGeometriesWithUniformWeight(
+  geos: THREE.BufferGeometry[],
+  boneIndex: number
+): THREE.BufferGeometry {
+  const merged = mergeBufferGeometries(geos);
+  const vCount = merged.attributes.position.count;
+  const si = new Uint16Array(vCount * 4);
+  const sw = new Float32Array(vCount * 4);
+  for (let i = 0; i < vCount; i++) {
+    si[i * 4] = boneIndex;
+    sw[i * 4] = 1;
+  }
+  merged.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+  merged.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  return merged;
+}
+
+function mergeBufferGeometries(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  for (const g of geos) {
+    totalVerts += g.attributes.position.count;
+    totalIndices += g.index ? g.index.count : g.attributes.position.count;
+  }
+
+  const pos = new Float32Array(totalVerts * 3);
+  const nrm = new Float32Array(totalVerts * 3);
+  const uv = new Float32Array(totalVerts * 2);
+  const idx = new Uint32Array(totalIndices);
+
+  let vOffset = 0;
+  let iOffset = 0;
+  for (const g of geos) {
+    const pAttr = g.attributes.position;
+    const nAttr = g.attributes.normal;
+    const uvAttr = g.attributes.uv;
+    const count = pAttr.count;
+
+    pos.set(pAttr.array as Float32Array, vOffset * 3);
+    if (nAttr) {
+      nrm.set(nAttr.array as Float32Array, vOffset * 3);
+    }
+    if (uvAttr) {
+      uv.set(uvAttr.array as Float32Array, vOffset * 2);
+    }
+
+    if (g.index) {
+      const gIdx = g.index.array;
+      for (let k = 0; k < gIdx.length; k++) {
+        idx[iOffset + k] = gIdx[k] + vOffset;
+      }
+      iOffset += gIdx.length;
+    } else {
+      for (let k = 0; k < count; k++) {
+        idx[iOffset + k] = vOffset + k;
+      }
+      iOffset += count;
+    }
+
+    vOffset += count;
+    g.dispose();
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
+/** Constrói roupa íntima anatômica perfeitamente aderente à superfície da pélvis / busto */
+function createConformalUnderwearPart(opts: {
+  yMin: number;
+  yMax: number;
+  rows: number;
+  segR: number;
+  offset: number;
+  sampleFn: (y: number, theta: number, offset: number, target: THREE.Vector3) => THREE.Vector3;
+  boneWeightsFn: (y: number) => [number, number, number, number];
+  boneIndices: [number, number, number, number];
+}): { geometry: THREE.BufferGeometry; skinIndices: number[]; skinWeights: number[] } {
+  const { yMin, yMax, rows, segR, offset, sampleFn, boneWeightsFn, boneIndices } = opts;
+  const stride = segR + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const skinIndices: number[] = [];
+  const skinWeights: number[] = [];
+  const tmp = new THREE.Vector3();
+
+  for (let i = 0; i <= rows; i++) {
+    const v = i / rows;
+    const y = THREE.MathUtils.lerp(yMin, yMax, v);
+    const edgeInset = i === 0 || i === rows ? -0.0012 : 0;
+    const bw = boneWeightsFn(y);
+
+    for (let j = 0; j <= segR; j++) {
+      const u = j / segR;
+      const theta = u * Math.PI * 2;
+      sampleFn(y, theta, offset + edgeInset, tmp);
+      positions.push(tmp.x, tmp.y, tmp.z);
+      uvs.push(u, v);
+      skinIndices.push(boneIndices[0], boneIndices[1], boneIndices[2], boneIndices[3]);
+      skinWeights.push(bw[0], bw[1], bw[2], bw[3]);
+    }
+  }
+
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < segR; j++) {
+      const v00 = i * stride + j;
+      const v01 = v00 + 1;
+      const v10 = (i + 1) * stride + j;
+      const v11 = v10 + 1;
+      indices.push(v00, v01, v11);
+      indices.push(v00, v11, v10);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  weldSeamNormals(geo, rows + 1, stride);
+  return { geometry: geo, skinIndices, skinWeights };
+}
+
+// ---------------------------------------------------------------------------
+// 4. Construtor Principal do Rig Orgânico Unificado (THREE.SkinnedMesh)
+// ---------------------------------------------------------------------------
+
 export function createAvatar3DRig(opts: {
   avatarGender: AvatarGender;
   skinTone: SkinToneId;
@@ -346,12 +1452,12 @@ export function createAvatar3DRig(opts: {
 
   const skinMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(skinInfo.base),
-    roughness: 0.58,
+    roughness: 0.56,
     metalness: 0.0,
-    clearcoat: 0.12,
-    clearcoatRoughness: 0.38,
-    sheen: 0.46,
-    sheenRoughness: 0.42,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.36,
+    sheen: 0.44,
+    sheenRoughness: 0.44,
     sheenColor: new THREE.Color(skinInfo.blush),
   });
 
@@ -400,245 +1506,619 @@ export function createAvatar3DRig(opts: {
 
   const footH = 0.056;
   const legHipY = m.calfLen + m.thighLen + footH;
+  const neckH = isMale ? 0.072 : 0.076;
 
   // =========================================================================
-  // 1. PÉLVIS + CUECA PADRÃO (Masculino) / CALCINHA DE BIQUÍNI (Feminino/Neutro)
+  // 1. HIERARQUIA DE ARTICULAÇÕES & OSSOS (Preserva 100% os nós/soquetes do Rig)
   // =========================================================================
   const pelvis = new THREE.Group();
   pelvis.position.set(0, legHipY, 0);
   bodyPivot.add(pelvis);
 
-  if (isMale) {
-    const pelvisSkinTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(m.waistW * 0.96, m.waistW * 0.98, 0.036, 22),
-      skinMat
-    );
-    pelvisSkinTop.scale.set(1, 1, 0.66);
-    pelvisSkinTop.position.y = 0.092;
-    pelvis.add(pelvisSkinTop);
-
-    const cuecaPts = [
-      new THREE.Vector2(m.hipW * 0.78, -0.025),
-      new THREE.Vector2(m.hipW * 0.97, 0.015),
-      new THREE.Vector2(m.waistW * 0.99, 0.085),
-    ];
-    const cuecaGeo = new THREE.LatheGeometry(cuecaPts, 24);
-    cuecaGeo.scale(1, 1, 0.68);
-    const cuecaMesh = new THREE.Mesh(cuecaGeo, underwearMat);
-    cuecaMesh.castShadow = true;
-    pelvis.add(cuecaMesh);
-
-    const cuecaWaistband = new THREE.Mesh(
-      new THREE.CylinderGeometry(m.waistW * 1.01, m.waistW * 1.01, 0.024, 24),
-      waistbandMat
-    );
-    cuecaWaistband.scale.set(1, 1, 0.69);
-    cuecaWaistband.position.y = 0.078;
-    pelvis.add(cuecaWaistband);
-  } else {
-    // Cintura alta em pele + calcinha cavada do biquíni (#232732 + #3B4252)
-    const pelvisPts = [
-      new THREE.Vector2(m.hipW * 0.72, -0.02),
-      new THREE.Vector2(m.hipW * 0.98, 0.018),
-      new THREE.Vector2(m.waistW * 1.01, 0.092),
-    ];
-    const pelvisGeo = new THREE.LatheGeometry(pelvisPts, 24);
-    pelvisGeo.scale(1, 1, 0.67);
-    const pelvisSkin = new THREE.Mesh(pelvisGeo, skinMat);
-    pelvisSkin.castShadow = true;
-    pelvis.add(pelvisSkin);
-
-    const bikiniBottomPts = [
-      new THREE.Vector2(m.hipW * 0.75, -0.022),
-      new THREE.Vector2(m.hipW * 0.995, 0.016),
-      new THREE.Vector2(m.hipW * 0.96, 0.048),
-    ];
-    const bikiniBottomGeo = new THREE.LatheGeometry(bikiniBottomPts, 24);
-    bikiniBottomGeo.scale(1, 1, 0.69);
-    const bikiniBottom = new THREE.Mesh(bikiniBottomGeo, underwearMat);
-    bikiniBottom.castShadow = true;
-    pelvis.add(bikiniBottom);
-
-    const bikiniHipStrap = new THREE.Mesh(
-      new THREE.CylinderGeometry(m.hipW * 0.975, m.hipW * 0.975, 0.012, 24),
-      bikiniTrimMat
-    );
-    bikiniHipStrap.scale.set(1, 1, 0.70);
-    bikiniHipStrap.position.y = 0.048;
-    pelvis.add(bikiniHipStrap);
-  }
-
-  // =========================================================================
-  // 2. TORSO ANATÔMICO (V-Taper Masculino / Ampulheta Feminina) + BIQUÍNI TOP
-  // =========================================================================
   const torso = new THREE.Group();
   torso.position.set(0, 0.085, 0);
   pelvis.add(torso);
 
-  const torsoPts: THREE.Vector2[] = isMale
-    ? [
-        new THREE.Vector2(m.waistW * 0.96, 0.0),
-        new THREE.Vector2(m.waistW * 0.99, m.torsoH * 0.24),
-        new THREE.Vector2(m.chestW * 0.98, m.torsoH * 0.58),
-        new THREE.Vector2(m.shoulderHalfW * 0.89, m.torsoH * 0.88),
-        new THREE.Vector2(0.052, m.torsoH),
-      ]
-    : isNeutral
-      ? [
-          new THREE.Vector2(m.waistW * 1.0, 0.0),
-          new THREE.Vector2(m.waistW * 0.95, m.torsoH * 0.22),
-          new THREE.Vector2(m.chestW * 1.0, m.torsoH * 0.60),
-          new THREE.Vector2(m.shoulderHalfW * 0.86, m.torsoH * 0.88),
-          new THREE.Vector2(0.042, m.torsoH),
-        ]
-      : [
-          new THREE.Vector2(m.waistW * 1.01, 0.0),
-          new THREE.Vector2(m.waistW * 0.92, m.torsoH * 0.22),
-          new THREE.Vector2(m.chestW * 1.01, m.torsoH * 0.60),
-          new THREE.Vector2(m.shoulderHalfW * 0.86, m.torsoH * 0.88),
-          new THREE.Vector2(0.034, m.torsoH),
-        ];
-
-  const torsoGeo = new THREE.LatheGeometry(torsoPts, 26);
-  torsoGeo.scale(1, 1, isMale ? 0.64 : 0.66);
-  const torsoMesh = new THREE.Mesh(torsoGeo, skinMat);
-  torsoMesh.castShadow = true;
-  torsoMesh.receiveShadow = true;
-  torso.add(torsoMesh);
-
-  // Clavículas suaves marcadas como no 2D (M112,146 Q128,151 138,147)
-  for (const side of [-1, 1]) {
-    const clavCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.015, m.torsoH * 0.91, m.chestDepth * 0.44),
-      new THREE.Vector3(side * m.shoulderHalfW * 0.42, m.torsoH * 0.90, m.chestDepth * 0.36),
-      new THREE.Vector3(side * m.shoulderHalfW * 0.72, m.torsoH * 0.92, m.chestDepth * 0.22),
-    ]);
-    const clav = new THREE.Mesh(
-      new THREE.TubeGeometry(clavCurve, 10, 0.0022, 6, false),
-      skinShadowMat
-    );
-    torso.add(clav);
-  }
-
-  if (isMale) {
-    // Peitoral masculino sutil em pele natural (como linhas Q123,182 no 2D)
-    const pecL = new THREE.Mesh(new THREE.SphereGeometry(0.046, 16, 12), skinMat);
-    pecL.position.set(-0.050, m.torsoH * 0.65, m.chestDepth * 0.43);
-    pecL.scale.set(1.16, 0.82, 0.54);
-    const pecR = pecL.clone();
-    pecR.position.x = 0.050;
-    torso.add(pecL, pecR);
-  } else {
-    // Parte superior do biquíni idêntica ao 2D (bojos triangulares + faixa dorsal + alças finas até os ombros)
-    if (isFemale) {
-      const bustSkinL = new THREE.Mesh(new THREE.SphereGeometry(0.042, 16, 14), skinMat);
-      bustSkinL.position.set(-0.040, m.torsoH * 0.59, m.chestDepth * 0.42);
-      bustSkinL.scale.set(1, 0.88, 0.82);
-      const bustSkinR = bustSkinL.clone();
-      bustSkinR.position.x = 0.040;
-      torso.add(bustSkinL, bustSkinR);
-    }
-
-    const bikiniCupL = new THREE.Mesh(new THREE.SphereGeometry(0.0445, 16, 14), underwearMat);
-    bikiniCupL.position.set(-0.040, m.torsoH * 0.59, m.chestDepth * 0.45);
-    bikiniCupL.scale.set(0.98, 0.90, 0.84);
-    const bikiniCupR = bikiniCupL.clone();
-    bikiniCupR.position.x = 0.040;
-
-    const bikiniChestBand = new THREE.Mesh(
-      new THREE.CylinderGeometry(m.chestW * 0.99, m.chestW * 0.97, 0.032, 24),
-      underwearMat
-    );
-    bikiniChestBand.scale.set(1, 1, 0.69);
-    bikiniChestBand.position.set(0, m.torsoH * 0.55, 0);
-
-    const strapLen = m.torsoH * 0.36;
-    const strapL = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0055, 0.0055, strapLen, 8),
-      bikiniTrimMat
-    );
-    strapL.position.set(-0.040, m.torsoH * 0.77, m.chestDepth * 0.32);
-    strapL.rotation.x = -0.24;
-    strapL.rotation.z = -0.14;
-    const strapR = strapL.clone();
-    strapR.position.x = 0.040;
-    strapR.rotation.z = 0.14;
-
-    torso.add(bikiniCupL, bikiniCupR, bikiniChestBand, strapL, strapR);
-  }
-
-  // Ombros em pele
-  const shoulderCapR = isMale ? 0.042 : isNeutral ? 0.035 : 0.030;
-  const shoulderCapL = new THREE.Mesh(new THREE.SphereGeometry(shoulderCapR, 14, 12), skinMat);
-  shoulderCapL.position.set(-m.shoulderHalfW * 0.92, m.torsoH * 0.87, 0);
-  const shoulderCapRMesh = shoulderCapL.clone();
-  shoulderCapRMesh.position.x = m.shoulderHalfW * 0.92;
-  torso.add(shoulderCapL, shoulderCapRMesh);
-
-  // =========================================================================
-  // 3. PESCOÇO & CABEÇA ESCULPIDA (PROPORÇÃO IDÊNTICA AO MODELO 2D)
-  // =========================================================================
   const neck = new THREE.Group();
   neck.position.set(0, m.torsoH - 0.008, 0);
   torso.add(neck);
-
-  const neckR = isMale ? 0.046 : isNeutral ? 0.036 : 0.029;
-  const neckH = isMale ? 0.070 : 0.074;
-
-  // Base do pescoço em colar afunilado para transição perfeita com o tronco/clavículas
-  const neckBaseFlange = new THREE.Mesh(
-    new THREE.CylinderGeometry(neckR * 1.02, neckR * 1.24, 0.018, 20),
-    skinMat
-  );
-  neckBaseFlange.position.y = 0.007;
-  neck.add(neckBaseFlange);
-
-  const neckMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(neckR * 0.92, neckR * 1.06, neckH, 18),
-    skinMat
-  );
-  neckMesh.position.y = neckH * 0.48;
-  neckMesh.castShadow = true;
-  neck.add(neckMesh);
-
-  // Esfera de articulação occipital superior (evita frestas ao inclinar a cabeça)
-  const neckTopCap = new THREE.Mesh(
-    new THREE.SphereGeometry(neckR * 0.98, 16, 12),
-    skinMat
-  );
-  neckTopCap.position.y = neckH * 0.94;
-  neck.add(neckTopCap);
 
   const head = new THREE.Group();
   head.position.set(0, m.headHalfH * 0.95 + neckH * 0.62, 0.004);
   neck.add(head);
 
+  const shoulderY = m.torsoH * 0.87;
+  const shoulderAttachX = m.shoulderHalfW * (isFemale ? 0.945 : 0.96);
+
+  const leftUpperArm = new THREE.Group();
+  leftUpperArm.position.set(-shoulderAttachX, shoulderY, 0);
+  torso.add(leftUpperArm);
+
+  const leftForearm = new THREE.Group();
+  leftForearm.position.set(0, -m.upperArmLen, 0);
+  leftUpperArm.add(leftForearm);
+
+  const leftHandGroup = new THREE.Group();
+  leftHandGroup.position.set(0, -m.forearmLen, 0);
+  leftForearm.add(leftHandGroup);
+
+  const rightUpperArm = new THREE.Group();
+  rightUpperArm.position.set(shoulderAttachX, shoulderY, 0);
+  torso.add(rightUpperArm);
+
+  const rightForearm = new THREE.Group();
+  rightForearm.position.set(0, -m.upperArmLen, 0);
+  rightUpperArm.add(rightForearm);
+
+  const rightHandGroup = new THREE.Group();
+  rightHandGroup.position.set(0, -m.forearmLen, 0);
+  rightForearm.add(rightHandGroup);
+
+  const leftThigh = new THREE.Group();
+  leftThigh.position.set(-m.hipX, -0.01, 0);
+  pelvis.add(leftThigh);
+
+  const leftCalf = new THREE.Group();
+  leftCalf.position.set(0, -m.thighLen, 0);
+  leftThigh.add(leftCalf);
+
+  const leftFoot = new THREE.Group();
+  leftFoot.position.set(0, -m.calfLen, 0);
+  leftCalf.add(leftFoot);
+
+  const rightThigh = new THREE.Group();
+  rightThigh.position.set(m.hipX, -0.01, 0);
+  pelvis.add(rightThigh);
+
+  const rightCalf = new THREE.Group();
+  rightCalf.position.set(0, -m.thighLen, 0);
+  rightThigh.add(rightCalf);
+
+  const rightFoot = new THREE.Group();
+  rightFoot.position.set(0, -m.calfLen, 0);
+  rightCalf.add(rightFoot);
+
+  // Cria os 16 THREE.Bone nos mesmos pivôs para deformação orgânica contínua
+  const bones: THREE.Bone[] = [];
+  const makeBoneOn = (parent: THREE.Object3D, name: string): number => {
+    const b = new THREE.Bone();
+    b.name = name;
+    parent.add(b);
+    bones.push(b);
+    return bones.length - 1;
+  };
+
+  const B_PELVIS = makeBoneOn(pelvis, 'Bone_Pelvis');
+  const B_TORSO = makeBoneOn(torso, 'Bone_Torso');
+  const B_NECK = makeBoneOn(neck, 'Bone_Neck');
+  const B_HEAD = makeBoneOn(head, 'Bone_Head');
+  const B_L_UPPER_ARM = makeBoneOn(leftUpperArm, 'Bone_L_UpperArm');
+  const B_L_FOREARM = makeBoneOn(leftForearm, 'Bone_L_Forearm');
+  const B_L_HAND = makeBoneOn(leftHandGroup, 'Bone_L_Hand');
+  const B_R_UPPER_ARM = makeBoneOn(rightUpperArm, 'Bone_R_UpperArm');
+  const B_R_FOREARM = makeBoneOn(rightForearm, 'Bone_R_Forearm');
+  const B_R_HAND = makeBoneOn(rightHandGroup, 'Bone_R_Hand');
+  const B_L_THIGH = makeBoneOn(leftThigh, 'Bone_L_Thigh');
+  const B_L_CALF = makeBoneOn(leftCalf, 'Bone_L_Calf');
+  const B_L_FOOT = makeBoneOn(leftFoot, 'Bone_L_Foot');
+  const B_R_THIGH = makeBoneOn(rightThigh, 'Bone_R_Thigh');
+  const B_R_CALF = makeBoneOn(rightCalf, 'Bone_R_Calf');
+  const B_R_FOOT = makeBoneOn(rightFoot, 'Bone_R_Foot');
+
+  // Posição mundial no espaço de bodyPivot durante bind-pose (identidade)
+  root.updateMatrixWorld(true);
+  const torsoWorldY = legHipY + 0.085;
+  const neckWorldY = torsoWorldY + m.torsoH - 0.008;
+  const headCenterWorldY = neckWorldY + m.headHalfH * 0.95 + neckH * 0.62;
+
+  // =========================================================================
+  // 2. MALHA ORGÂNICA CONTÍNUA ÚNICA (PÉLVIS + TORSO + PESCOÇO + BRAÇOS/MÃOS + PERNAS/PÉS)
+  // =========================================================================
+  const skinParts: THREE.BufferGeometry[] = [];
+  const allSkinIndices: number[] = [];
+  const allSkinWeights: number[] = [];
+
+  const pushSkinPart = (geo: THREE.BufferGeometry, si: number[], sw: number[]) => {
+    skinParts.push(geo);
+    for (let k = 0; k < si.length; k++) {
+      allSkinIndices.push(si[k]);
+      allSkinWeights.push(sw[k]);
+    }
+  };
+
+  // --- 2A. Pélvis -> Cintura -> Torso -> Trapézio -> Pescoço contínuos ---
+  {
+    const rows = 44;
+    const segR = 36;
+    const stride = segR + 1;
+    const yMin = -0.030; // base pélvica
+    const yMax = m.torsoH + neckH + 0.016; // inserção submental dentro da cabeça
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const si: number[] = [];
+    const sw: number[] = [];
+    const p = new THREE.Vector3();
+
+    for (let i = 0; i <= rows; i++) {
+      const v = i / rows;
+      const yPelvis = THREE.MathUtils.lerp(yMin, yMax + 0.085, v);
+      const yTorso = yPelvis - 0.085;
+      const worldY = legHipY + yPelvis;
+
+      // Blending orgânico suave entre pelvis -> torso -> neck -> head
+      let idx0 = B_PELVIS;
+      let idx1 = B_TORSO;
+      let w0 = 1;
+      let w1 = 0;
+
+      if (yTorso < -0.025) {
+        idx0 = B_PELVIS;
+        idx1 = B_TORSO;
+        w0 = 1.0;
+        w1 = 0.0;
+      } else if (yTorso < 0.065) {
+        idx0 = B_PELVIS;
+        idx1 = B_TORSO;
+        w1 = smooth01(-0.025, 0.065, yTorso);
+        w0 = 1 - w1;
+      } else if (yTorso < m.torsoH - 0.03) {
+        idx0 = B_TORSO;
+        idx1 = B_NECK;
+        w0 = 1.0;
+        w1 = 0.0;
+      } else if (yTorso < m.torsoH + 0.025) {
+        idx0 = B_TORSO;
+        idx1 = B_NECK;
+        w1 = smooth01(m.torsoH - 0.03, m.torsoH + 0.025, yTorso);
+        w0 = 1 - w1;
+      } else {
+        idx0 = B_NECK;
+        idx1 = B_HEAD;
+        w1 = smooth01(m.torsoH + 0.02, neckH + m.torsoH + 0.012, yTorso) * 0.88;
+        w0 = 1 - w1;
+      }
+
+      for (let j = 0; j <= segR; j++) {
+        const u = j / segR;
+        const theta = u * Math.PI * 2;
+        if (yTorso < 0) {
+          samplePelvisBodyPoint(yPelvis, theta, m, 0, p);
+        } else {
+          sampleTorsoBodyPoint(yTorso, theta, m, 0, p);
+        }
+
+        // Fecha suavemente o topo/fundo dentro dos volumes adjacentes para evitar borda aberta
+        if (i === 0) {
+          p.x *= 0.25;
+          p.z *= 0.25;
+        } else if (i === rows) {
+          p.x *= 0.65;
+          p.z *= 0.65;
+        }
+
+        positions.push(p.x, worldY, p.z);
+        uvs.push(u, v);
+        si.push(idx0, idx1, 0, 0);
+        sw.push(w0, w1, 0, 0);
+      }
+    }
+
+    for (let i = 0; i < rows; i++) {
+      for (let j = 0; j < segR; j++) {
+        const v00 = i * stride + j;
+        const v01 = v00 + 1;
+        const v10 = (i + 1) * stride + j;
+        const v11 = v10 + 1;
+        indices.push(v00, v01, v11);
+        indices.push(v00, v11, v10);
+      }
+    }
+
+    const bodyGeo = new THREE.BufferGeometry();
+    bodyGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    bodyGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    bodyGeo.setIndex(indices);
+    bodyGeo.computeVertexNormals();
+    weldSeamNormals(bodyGeo, rows + 1, stride);
+    pushSkinPart(bodyGeo, si, sw);
+  }
+
+  // --- 2B. Braços Contínuos + Mãos Anatômicas (Ombro -> Cotovelo -> Punho -> Palma + 5 Dedos) ---
+  const armR = isMale ? 0.0365 : isNeutral ? 0.0305 : 0.0255;
+  const shoulderWorldY = torsoWorldY + shoulderY;
+  for (const side of [-1, 1] as const) {
+    const bUp = side === -1 ? B_L_UPPER_ARM : B_R_UPPER_ARM;
+    const bFore = side === -1 ? B_L_FOREARM : B_R_FOREARM;
+    const bHand = side === -1 ? B_L_HAND : B_R_HAND;
+    const shoulderX = side * shoulderAttachX;
+
+    const rows = 34;
+    const segR = 22;
+    const stride = segR + 1;
+    const yTop = armR * 1.05;
+    const yBot = -(m.upperArmLen + m.forearmLen);
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const si: number[] = [];
+    const sw: number[] = [];
+    const p = new THREE.Vector3();
+
+    for (let i = 0; i <= rows; i++) {
+      const v = i / rows;
+      const yLocal = THREE.MathUtils.lerp(yTop, yBot, v);
+      const worldY = shoulderWorldY + yLocal;
+
+      // Blending anatômico contínuo: torso <-> ombro <-> cotovelo <-> antebraço <-> punho/mão
+      let idx0 = bUp;
+      let idx1 = bFore;
+      let w0 = 1;
+      let w1 = 0;
+
+      if (yLocal > -0.024) {
+        idx0 = B_TORSO;
+        idx1 = bUp;
+        w1 = smooth01(-0.024, armR * 0.92, -yLocal + armR * 0.92);
+        // Garante transição suave sem rasgar axila
+        w1 = THREE.MathUtils.lerp(0.28, 1.0, smooth01(armR * 0.95, -0.024, yLocal));
+        w0 = 1 - w1;
+      } else if (yLocal > -m.upperArmLen + 0.034) {
+        idx0 = bUp;
+        idx1 = bFore;
+        w0 = 1.0;
+        w1 = 0.0;
+      } else if (yLocal > -m.upperArmLen - 0.034) {
+        idx0 = bUp;
+        idx1 = bFore;
+        w1 = smooth01(-m.upperArmLen + 0.034, -m.upperArmLen - 0.034, yLocal);
+        w0 = 1 - w1;
+      } else if (yLocal > yBot + 0.028) {
+        idx0 = bFore;
+        idx1 = bHand;
+        w0 = 1.0;
+        w1 = 0.0;
+      } else {
+        idx0 = bFore;
+        idx1 = bHand;
+        w1 = smooth01(yBot + 0.028, yBot, yLocal) * 0.72;
+        w0 = 1 - w1;
+      }
+
+      for (let j = 0; j <= segR; j++) {
+        const u = j / segR;
+        const theta = u * Math.PI * 2;
+        sampleArmBodyPoint(side, yLocal, theta, m, 0, p);
+        if (i === 0) {
+          p.x *= 0.25;
+          p.z *= 0.25;
+        }
+        positions.push(shoulderX + p.x, worldY, p.z);
+        uvs.push(u, v);
+        si.push(idx0, idx1, 0, 0);
+        sw.push(w0, w1, 0, 0);
+      }
+    }
+
+    for (let i = 0; i < rows; i++) {
+      for (let j = 0; j < segR; j++) {
+        const v00 = i * stride + j;
+        const v01 = v00 + 1;
+        const v10 = (i + 1) * stride + j;
+        const v11 = v10 + 1;
+        indices.push(v00, v01, v11);
+        indices.push(v00, v11, v10);
+      }
+    }
+
+    const armGeo = new THREE.BufferGeometry();
+    armGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    armGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    armGeo.setIndex(indices);
+    armGeo.computeVertexNormals();
+    weldSeamNormals(armGeo, rows + 1, stride);
+    pushSkinPart(armGeo, si, sw);
+
+    // Mão orgânica posicionada no punho (em espaço de bodyPivot)
+    const handGeo = buildSculptedHandGeometry(side, armR, bHand);
+    const wristWorldY = shoulderWorldY + yBot + 0.004;
+    handGeo.translate(shoulderX, wristWorldY, 0);
+    const hSi = Array.from(handGeo.attributes.skinIndex.array as Uint16Array);
+    const hSw = Array.from(handGeo.attributes.skinWeight.array as Float32Array);
+    pushSkinPart(handGeo, hSi, hSw);
+  }
+
+  // --- 2C. Pernas Contínuas + Pés Anatômicos (Quadril -> Joelho -> Panturrilha -> Tornozelo -> Pé + 5 Dedos) ---
+  const thighTopR = isMale ? 0.0565 : isNeutral ? 0.0585 : 0.0605;
+  const hipWorldY = legHipY - 0.01;
+  for (const side of [-1, 1] as const) {
+    const bThigh = side === -1 ? B_L_THIGH : B_R_THIGH;
+    const bCalf = side === -1 ? B_L_CALF : B_R_CALF;
+    const bFoot = side === -1 ? B_L_FOOT : B_R_FOOT;
+    const hipX = side * m.hipX;
+
+    const rows = 36;
+    const segR = 24;
+    const stride = segR + 1;
+    const yTop = 0.032;
+    const yBot = -(m.thighLen + m.calfLen);
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const si: number[] = [];
+    const sw: number[] = [];
+    const p = new THREE.Vector3();
+
+    for (let i = 0; i <= rows; i++) {
+      const v = i / rows;
+      const yLocal = THREE.MathUtils.lerp(yTop, yBot, v);
+      const worldY = hipWorldY + yLocal;
+
+      let idx0 = bThigh;
+      let idx1 = bCalf;
+      let w0 = 1;
+      let w1 = 0;
+
+      if (yLocal > -0.022) {
+        idx0 = B_PELVIS;
+        idx1 = bThigh;
+        w1 = THREE.MathUtils.lerp(0.28, 1.0, smooth01(yTop, -0.022, yLocal));
+        w0 = 1 - w1;
+      } else if (yLocal > -m.thighLen + 0.042) {
+        idx0 = bThigh;
+        idx1 = bCalf;
+        w0 = 1.0;
+        w1 = 0.0;
+      } else if (yLocal > -m.thighLen - 0.042) {
+        idx0 = bThigh;
+        idx1 = bCalf;
+        w1 = smooth01(-m.thighLen + 0.042, -m.thighLen - 0.042, yLocal);
+        w0 = 1 - w1;
+      } else if (yLocal > yBot + 0.036) {
+        idx0 = bCalf;
+        idx1 = bFoot;
+        w0 = 1.0;
+        w1 = 0.0;
+      } else {
+        idx0 = bCalf;
+        idx1 = bFoot;
+        w1 = smooth01(yBot + 0.036, yBot, yLocal) * 0.65;
+        w0 = 1 - w1;
+      }
+
+      for (let j = 0; j <= segR; j++) {
+        const u = j / segR;
+        const theta = u * Math.PI * 2;
+        sampleLegBodyPoint(side, yLocal, theta, m, 0, p);
+        if (i === 0) {
+          p.x *= 0.35;
+          p.z *= 0.35;
+        }
+        positions.push(hipX + p.x, worldY, p.z);
+        uvs.push(u, v);
+        si.push(idx0, idx1, 0, 0);
+        sw.push(w0, w1, 0, 0);
+      }
+    }
+
+    for (let i = 0; i < rows; i++) {
+      for (let j = 0; j < segR; j++) {
+        const v00 = i * stride + j;
+        const v01 = v00 + 1;
+        const v10 = (i + 1) * stride + j;
+        const v11 = v10 + 1;
+        indices.push(v00, v01, v11);
+        indices.push(v00, v11, v10);
+      }
+    }
+
+    const legGeo = new THREE.BufferGeometry();
+    legGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    legGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    legGeo.setIndex(indices);
+    legGeo.computeVertexNormals();
+    weldSeamNormals(legGeo, rows + 1, stride);
+    pushSkinPart(legGeo, si, sw);
+
+    // Pé orgânico esculpido + 5 dedos no espaço de bodyPivot
+    const footBuilt = buildSculptedFootGeometry(side, thighTopR, footH, bCalf, bFoot);
+    const footWorldY = hipWorldY + yBot;
+    footBuilt.geometry.translate(hipX, footWorldY, 0);
+    pushSkinPart(footBuilt.geometry, footBuilt.skinIndices, footBuilt.skinWeights);
+  }
+
+  // Compila a malha cutânea contínua única em SkinnedMesh ligada ao Skeleton
+  const unifiedBodyGeo = mergeBufferGeometries(skinParts);
+  unifiedBodyGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(allSkinIndices, 4));
+  unifiedBodyGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(allSkinWeights, 4));
+
+  const bodySkinnedMesh = new THREE.SkinnedMesh(unifiedBodyGeo, skinMat);
+  bodySkinnedMesh.name = 'AvatarOrganicBodySkinned';
+  bodySkinnedMesh.castShadow = true;
+  bodySkinnedMesh.receiveShadow = true;
+  bodySkinnedMesh.frustumCulled = false;
+
+  root.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(bones);
+  bodyPivot.add(bodySkinnedMesh);
+  bodySkinnedMesh.bind(skeleton);
+
+  // =========================================================================
+  // 3. ROUPA ÍNTIMA PADRÃO (Malha Skinned Conformal à Pélvis e Busto)
+  // =========================================================================
+  {
+    const underGeos: THREE.BufferGeometry[] = [];
+    const underTrimGeos: THREE.BufferGeometry[] = [];
+    const uSi: number[] = [];
+    const uSw: number[] = [];
+    const tSi: number[] = [];
+    const tSw: number[] = [];
+
+    const samplePelvisInBodySpace = (y: number, theta: number, off: number, out: THREE.Vector3) => {
+      samplePelvisBodyPoint(y - legHipY, theta, m, off, out);
+      out.y = y;
+      return out;
+    };
+
+    const sampleTorsoInBodySpace = (y: number, theta: number, off: number, out: THREE.Vector3) => {
+      sampleTorsoBodyPoint(y - torsoWorldY, theta, m, off, out);
+      out.y = y;
+      return out;
+    };
+
+    if (isMale) {
+      // Cueca boxer/brief conformal + cós elástico suave
+      const cueca = createConformalUnderwearPart({
+        yMin: legHipY - 0.022,
+        yMax: legHipY + 0.072,
+        rows: 14,
+        segR: 32,
+        offset: 0.0022,
+        sampleFn: samplePelvisInBodySpace,
+        boneWeightsFn: (y) => {
+          const wT = smooth01(legHipY + 0.045, legHipY + 0.085, y);
+          return [1 - wT, wT, 0, 0];
+        },
+        boneIndices: [B_PELVIS, B_TORSO, 0, 0],
+      });
+      underGeos.push(cueca.geometry);
+      uSi.push(...cueca.skinIndices);
+      uSw.push(...cueca.skinWeights);
+
+      const band = createConformalUnderwearPart({
+        yMin: legHipY + 0.068,
+        yMax: legHipY + 0.090,
+        rows: 5,
+        segR: 32,
+        offset: 0.0032,
+        sampleFn: samplePelvisInBodySpace,
+        boneWeightsFn: (y) => {
+          const wT = smooth01(legHipY + 0.045, legHipY + 0.095, y);
+          return [1 - wT, wT, 0, 0];
+        },
+        boneIndices: [B_PELVIS, B_TORSO, 0, 0],
+      });
+      underTrimGeos.push(band.geometry);
+      tSi.push(...band.skinIndices);
+      tSw.push(...band.skinWeights);
+    } else {
+      // Calcinha de biquíni conformal + faixa superior + top anatômico
+      const bikiniBottom = createConformalUnderwearPart({
+        yMin: legHipY - 0.018,
+        yMax: legHipY + 0.048,
+        rows: 12,
+        segR: 32,
+        offset: 0.0022,
+        sampleFn: samplePelvisInBodySpace,
+        boneWeightsFn: () => [1, 0, 0, 0],
+        boneIndices: [B_PELVIS, B_TORSO, 0, 0],
+      });
+      underGeos.push(bikiniBottom.geometry);
+      uSi.push(...bikiniBottom.skinIndices);
+      uSw.push(...bikiniBottom.skinWeights);
+
+      const hipStrap = createConformalUnderwearPart({
+        yMin: legHipY + 0.044,
+        yMax: legHipY + 0.056,
+        rows: 4,
+        segR: 32,
+        offset: 0.0030,
+        sampleFn: samplePelvisInBodySpace,
+        boneWeightsFn: (y) => {
+          const wT = smooth01(legHipY + 0.045, legHipY + 0.085, y);
+          return [1 - wT, wT, 0, 0];
+        },
+        boneIndices: [B_PELVIS, B_TORSO, 0, 0],
+      });
+      underTrimGeos.push(hipStrap.geometry);
+      tSi.push(...hipStrap.skinIndices);
+      tSw.push(...hipStrap.skinWeights);
+
+      const bikiniTop = createConformalUnderwearPart({
+        yMin: torsoWorldY + m.torsoH * 0.51,
+        yMax: torsoWorldY + m.torsoH * 0.66,
+        rows: 10,
+        segR: 32,
+        offset: 0.0026,
+        sampleFn: sampleTorsoInBodySpace,
+        boneWeightsFn: () => [1, 0, 0, 0],
+        boneIndices: [B_TORSO, B_PELVIS, 0, 0],
+      });
+      underGeos.push(bikiniTop.geometry);
+      uSi.push(...bikiniTop.skinIndices);
+      uSw.push(...bikiniTop.skinWeights);
+
+      // Alças finas do biquíni abraçando os ombros
+      for (const side of [-1, 1]) {
+        const strap = new THREE.Mesh(
+          new THREE.TubeGeometry(
+            new THREE.CatmullRomCurve3([
+              sampleTorsoBodyPoint(m.torsoH * 0.64, side * 0.45, m, 0.003),
+              sampleTorsoBodyPoint(m.torsoH * 0.80, side * 0.55, m, 0.0035),
+              sampleTorsoBodyPoint(m.torsoH * 0.87, side * 1.15, m, 0.0035),
+              sampleTorsoBodyPoint(m.torsoH * 0.63, side * (Math.PI - 0.55), m, 0.003),
+            ]),
+            18,
+            0.0042,
+            8,
+            false
+          ),
+          bikiniTrimMat
+        );
+        torso.add(strap);
+      }
+    }
+
+    if (underGeos.length > 0) {
+      const mUnderGeo = mergeBufferGeometries(underGeos);
+      mUnderGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(uSi, 4));
+      mUnderGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(uSw, 4));
+      const underMesh = new THREE.SkinnedMesh(mUnderGeo, underwearMat);
+      underMesh.castShadow = true;
+      underMesh.frustumCulled = false;
+      bodyPivot.add(underMesh);
+      underMesh.bind(skeleton);
+    }
+
+    if (underTrimGeos.length > 0) {
+      const mTrimGeo = mergeBufferGeometries(underTrimGeos);
+      mTrimGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(tSi, 4));
+      mTrimGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(tSw, 4));
+      const trimMesh = new THREE.SkinnedMesh(mTrimGeo, isMale ? waistbandMat : bikiniTrimMat);
+      trimMesh.frustumCulled = false;
+      bodyPivot.add(trimMesh);
+      trimMesh.bind(skeleton);
+    }
+  }
+
+  // =========================================================================
+  // 4. CABEÇA ORGÂNICA, ORELHAS INTEGRADAS & ROSTO 3D COM PROFUNDIDADE
+  // =========================================================================
   const headGeo = createSculptedHeadGeometry(m.headRadius, m.headHalfH, opts.avatarGender);
   const skull = new THREE.Mesh(headGeo, skinMat);
   skull.castShadow = true;
   skull.receiveShadow = true;
   head.add(skull);
 
-  // Orelhas esculpidas na altura média da cabeça (cy = 89/520 no 2D)
-  const earL = new THREE.Mesh(new THREE.SphereGeometry(m.headRadius * 0.19, 14, 12), skinMat);
-  earL.scale.set(0.42, 1.38, 0.68);
-  earL.position.set(-m.headRadius * 0.96, -m.headHalfH * 0.06, -0.008);
-  earL.rotation.y = 0.22;
-  const earR = earL.clone();
-  earR.position.x = m.headRadius * 0.96;
-  earR.rotation.y = -0.22;
-  head.add(earL, earR);
+  // Orelhas esculpidas integradas suavemente na curvatura temporal
+  for (const side of [-1, 1] as const) {
+    const earAnchor = sampleHeadSurfacePoint(-0.07, side * Math.PI * 0.51, m.headRadius, m.headHalfH, opts.avatarGender, -0.003);
+    const earMesh = new THREE.Mesh(createSculptedEarGeometry(m.headRadius, side), skinMat);
+    earMesh.position.copy(earAnchor);
+    earMesh.rotation.y = side * -0.18;
+    earMesh.rotation.z = side * -0.06;
+    earMesh.castShadow = true;
+    head.add(earMesh);
+  }
 
-  // =========================================================================
-  // 4. ROSTO 3D IDÊNTICO AO 2D (Olhos amendoados + Piscar, Nariz fino, Boca com Arco do Cupido)
-  // =========================================================================
-  const faceZ = m.headRadius * 0.77;
+  // Grupo facial posicionado diretamente na órbita anatômica do rosto
+  const faceZ = m.headRadius * 0.785;
   const faceGroup = new THREE.Group();
   faceGroup.position.set(0, 0, faceZ);
   head.add(faceGroup);
 
   const scleraMat = new THREE.MeshPhysicalMaterial({
-    color: 0xfcfdfd,
+    color: 0xfbfbfc,
     roughness: 0.10,
     clearcoat: 0.92,
     clearcoatRoughness: 0.05,
@@ -653,140 +2133,146 @@ export function createAvatar3DRig(opts: {
   });
   const pupilMat = new THREE.MeshBasicMaterial({ color: 0x141210 });
   const highlightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const softHighlightMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 });
+  const softHighlightMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.55,
+  });
   const lashMat = new THREE.MeshStandardMaterial({ color: 0x181412, roughness: 0.45 });
   const browMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(fc.eyebrowColor || '#2a1d17'),
     roughness: 0.58,
   });
-  const creaseMat = new THREE.MeshStandardMaterial({ color: 0x2b231f, roughness: 0.70 });
 
   const blushMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(skinInfo.blush),
     transparent: true,
-    opacity: isFemale ? 0.34 : isNeutral ? 0.25 : 0.16,
+    opacity: isFemale ? 0.28 : isNeutral ? 0.20 : 0.12,
     depthWrite: false,
   });
 
-  // Cor labial idêntica ao 2D ou customizada pelo jogador
-  const lipColor = fc.mouthColor || (isMale ? skinInfo.shadow : isNeutral ? '#BC707B' : '#C65B6F');
+  const lipColor =
+    fc.mouthColor || (isMale ? skinInfo.shadow : isNeutral ? '#BC707B' : '#C65B6F');
   const lipMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(lipColor),
     roughness: isMale ? 0.48 : 0.20,
-    clearcoat: isMale ? 0.16 : 0.76,
-    clearcoatRoughness: 0.14,
+    clearcoat: isMale ? 0.14 : 0.72,
+    clearcoatRoughness: 0.16,
   });
+  const creaseMat = new THREE.MeshStandardMaterial({ color: 0x3b2a24, roughness: 0.65 });
 
-  // Posição & tamanho dos olhos com ajustes de espaçamento (X), altura (Y) e escala
-  const eyeSpacing = m.headRadius * (isMale ? 0.45 : 0.48);
+  // Olhos alojados dentro da concavidade orbital com pálpebras esculpidas em pele
+  const eyeSpacing = m.headRadius * (isMale ? 0.44 : 0.46);
   const eyeOffsetX = (fc.eyesPosX ?? 0) * 0.00075;
   const eyeOffsetY = (fc.eyesPosY ?? 0) * 0.00075;
   const eyeScaleFactor = Math.max(0.5, Math.min(1.8, fc.eyesScale ?? 1.0));
   const adjustedEyeSpacing = Math.max(0.015, eyeSpacing + eyeOffsetX);
   const eyeY = m.headHalfH * 0.08 + eyeOffsetY;
-  const eyeBaseR = m.headRadius * 0.21;
+  const eyeBaseR = m.headRadius * 0.205;
 
   const buildEyeWithBlink = (side: -1 | 1) => {
     const eyeAssembly = new THREE.Group();
-    eyeAssembly.position.set(side * adjustedEyeSpacing, eyeY, -0.002);
+    eyeAssembly.position.set(side * adjustedEyeSpacing, eyeY, -0.006);
     eyeAssembly.scale.set(eyeScaleFactor, eyeScaleFactor, eyeScaleFactor);
-    eyeAssembly.rotation.y = side * (fc.eyeStyle === 'marcado' ? 0.22 : 0.16);
+    eyeAssembly.rotation.y = side * (fc.eyeStyle === 'marcado' ? 0.24 : 0.18);
 
-    // Grupo interno da esclera + íris + pupila + brilho (pressiona levemente no piscar)
     const eyeInner = new THREE.Group();
     eyeAssembly.add(eyeInner);
 
-    // Esclera em formato amendoado (larga na horizontal, delicada na vertical)
-    const sclera = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR, 20, 14), scleraMat);
-    if (fc.eyeStyle === 'grande') sclera.scale.set(1.35, 0.88, 0.44);
-    else if (fc.eyeStyle === 'marcado') sclera.scale.set(1.26, 0.64, 0.42);
-    else if (fc.eyeStyle === 'suave') sclera.scale.set(1.18, 0.78, 0.42);
-    else sclera.scale.set(1.22, 0.72, 0.42);
+    const xScale =
+      fc.eyeStyle === 'grande'
+        ? 1.32
+        : fc.eyeStyle === 'marcado'
+          ? 1.24
+          : fc.eyeStyle === 'suave'
+            ? 1.16
+            : 1.20;
+    const yScale =
+      fc.eyeStyle === 'grande'
+        ? 0.86
+        : fc.eyeStyle === 'marcado'
+          ? 0.66
+          : fc.eyeStyle === 'suave'
+            ? 0.78
+            : 0.72;
+    const zScale = 0.44;
+
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR, 24, 16), scleraMat);
+    sclera.scale.set(xScale, yScale, zScale);
     eyeInner.add(sclera);
 
-    // Íris texturizada fiel ao gradiente radial 2D
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.62, 18, 12), irisMat);
-    iris.scale.set(1.0, 1.02, 0.38);
-    iris.position.set(-side * 0.0005, 0, eyeBaseR * 0.30);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.61, 20, 14), irisMat);
+    iris.scale.set(1.0, 1.02, 0.36);
+    iris.position.set(-side * 0.0005, 0, eyeBaseR * 0.33);
     eyeInner.add(iris);
 
-    // Pupila escura (#141210)
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.30, 14, 10), pupilMat);
-    pupil.scale.set(1, 1, 0.36);
-    pupil.position.set(-side * 0.0005, 0, eyeBaseR * 0.41);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.29, 14, 10), pupilMat);
+    pupil.scale.set(1, 1, 0.34);
+    pupil.position.set(-side * 0.0005, 0, eyeBaseR * 0.43);
     eyeInner.add(pupil);
 
-    // Reflexo branco característico superior direito (cx=128.7, cy=81.6)
-    const glint = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.19, 10, 8), highlightMat);
-    glint.scale.set(1, 1, 0.45);
-    glint.position.set(eyeBaseR * 0.24, eyeBaseR * 0.22, eyeBaseR * 0.45);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.18, 10, 8), highlightMat);
+    glint.scale.set(1, 1, 0.42);
+    glint.position.set(eyeBaseR * 0.23, eyeBaseR * 0.21, eyeBaseR * 0.47);
 
-    // Segundo reflexo sutil inferior para brilho vívido de profundidade
-    const glintSecondary = new THREE.Mesh(new THREE.SphereGeometry(eyeBaseR * 0.085, 8, 6), softHighlightMat);
-    glintSecondary.scale.set(1, 1, 0.45);
-    glintSecondary.position.set(-eyeBaseR * 0.16, -eyeBaseR * 0.14, eyeBaseR * 0.42);
-
+    const glintSecondary = new THREE.Mesh(
+      new THREE.SphereGeometry(eyeBaseR * 0.08, 8, 6),
+      softHighlightMat
+    );
+    glintSecondary.scale.set(1, 1, 0.42);
+    glintSecondary.position.set(-eyeBaseR * 0.15, -eyeBaseR * 0.14, eyeBaseR * 0.44);
     eyeInner.add(glint, glintSecondary);
 
-    // Contorno sutil inferior da pálpebra
-    const lowerCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-eyeBaseR * 1.15, -0.0005, eyeBaseR * 0.16),
-      new THREE.Vector3(0, -eyeBaseR * 0.56, eyeBaseR * 0.40),
-      new THREE.Vector3(eyeBaseR * 1.15, -0.0005, eyeBaseR * 0.16),
-    ]);
-    const lowerRim = new THREE.Mesh(
-      new THREE.TubeGeometry(lowerCurve, 14, 0.00075, 6, false),
-      creaseMat
+    // Pálpebra inferior em pele contínua moldada à órbita (sem linha dura de wireframe)
+    const lowerLid = new THREE.Mesh(
+      createEyelidBandGeometry(eyeBaseR, xScale, yScale, zScale, false, 0.0022),
+      skinMat
     );
-    eyeAssembly.add(lowerRim);
+    eyeAssembly.add(lowerLid);
 
-    // Dobra da pálpebra superior acima do olho (M121,79.5 Q127,76.8 133,79.8)
+    // Dobra sutil da pálpebra superior integrada em tom sombreado de pele
     const creaseArc = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-eyeBaseR * 1.04, eyeBaseR * 0.62, eyeBaseR * 0.20),
-      new THREE.Vector3(0, eyeBaseR * 0.94, eyeBaseR * 0.42),
-      new THREE.Vector3(eyeBaseR * 1.04, eyeBaseR * 0.62, eyeBaseR * 0.20),
+      new THREE.Vector3(-eyeBaseR * 1.06, eyeBaseR * 0.56, eyeBaseR * 0.18),
+      new THREE.Vector3(0, eyeBaseR * 0.88, eyeBaseR * 0.44),
+      new THREE.Vector3(eyeBaseR * 1.06, eyeBaseR * 0.56, eyeBaseR * 0.18),
     ]);
     const eyeCrease = new THREE.Mesh(
-      new THREE.TubeGeometry(creaseArc, 14, 0.0008, 6, false),
+      new THREE.TubeGeometry(creaseArc, 16, 0.00065, 6, false),
       skinShadowMat
     );
     eyeAssembly.add(eyeCrease);
 
-    // Pivô da Pálpebra Superior Animada (Piscar realista em 3D)
+    // Pálpebra Superior Animada (Piscar realista abraçando o globo ocular)
     const upperLidPivot = new THREE.Group();
     eyeAssembly.add(upperLidPivot);
 
-    // Concha cutânea curva da pálpebra superior (hemisfério frontal limpo)
-    const upperLidCap = new THREE.Mesh(
-      new THREE.SphereGeometry(eyeBaseR * 1.09, 18, 12, 0, Math.PI, 0, Math.PI * 0.50),
+    const upperLidMesh = new THREE.Mesh(
+      createEyelidBandGeometry(eyeBaseR, xScale, yScale, zScale, true, 0.0028),
       skinMat
     );
-    upperLidCap.scale.set(1.24, 0.78, 0.47);
-    upperLidCap.rotation.x = Math.PI * 0.04;
-    upperLidPivot.add(upperLidCap);
+    upperLidPivot.add(upperLidMesh);
 
-    // Delineado / Cílio superior acompanhando a borda inferior da pálpebra móvel
+    // Borda ciliar suave acompanhando a curvatura da pálpebra superior
     const lashCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-eyeBaseR * 1.18, 0.001, eyeBaseR * 0.18),
-      new THREE.Vector3(0, eyeBaseR * 0.24, eyeBaseR * 0.47),
-      new THREE.Vector3(eyeBaseR * 1.18, 0.001, eyeBaseR * 0.18),
+      new THREE.Vector3(-eyeBaseR * xScale * 0.96, 0.0008, eyeBaseR * zScale * 0.40),
+      new THREE.Vector3(0, eyeBaseR * yScale * 0.34, eyeBaseR * zScale * 1.08),
+      new THREE.Vector3(eyeBaseR * xScale * 0.96, 0.0008, eyeBaseR * zScale * 0.40),
     ]);
     const upperLash = new THREE.Mesh(
-      new THREE.TubeGeometry(lashCurve, 16, isMale ? 0.0016 : 0.0021, 6, false),
+      new THREE.TubeGeometry(lashCurve, 18, isMale ? 0.0012 : 0.0016, 6, false),
       lashMat
     );
     upperLidPivot.add(upperLash);
 
-    // Cílios externos delicados femininos / neutros (M120,82.2 L117.8,79.8)
     if (!isMale) {
       for (let w = 0; w < 2; w++) {
         const lashFlick = new THREE.Mesh(
-          new THREE.CapsuleGeometry(0.00075, 0.0055, 3, 5),
+          new THREE.CapsuleGeometry(0.0006, 0.0048, 3, 5),
           lashMat
         );
         lashFlick.position.set(
-          side * (eyeBaseR * (1.14 - w * 0.22)),
-          eyeBaseR * (0.16 + w * 0.18),
+          side * (eyeBaseR * (1.12 - w * 0.20)),
+          eyeBaseR * (0.14 + w * 0.15),
           eyeBaseR * 0.24
         );
         lashFlick.rotation.z = side * -(0.65 + w * 0.2);
@@ -794,52 +2280,67 @@ export function createAvatar3DRig(opts: {
       }
     }
 
-    // Posição aberta padrão da pálpebra superior
-    upperLidPivot.rotation.x = -0.62;
+    upperLidPivot.rotation.x = -0.56;
     faceGroup.add(eyeAssembly);
 
-    // Sobrancelha estilizada acompanhando o estilo escolhido e transformações
+    // Sobrancelha moldada diretamente sobre a curvatura da superfície cranial
     const browOffsetX = (fc.eyebrowsPosX ?? 0) * 0.00075;
     const browOffsetY = (fc.eyebrowsPosY ?? 0) * 0.00075;
     const browScaleFactor = Math.max(0.5, Math.min(1.8, fc.eyebrowsScale ?? 1.0));
-
     const browRadius =
       (fc.eyebrowStyle === 'fina'
         ? 0.0014
         : fc.eyebrowStyle === 'grossa'
-          ? 0.0035
+          ? 0.0033
           : fc.eyebrowStyle === 'reta'
-            ? 0.0020
+            ? 0.0019
             : isMale
-              ? 0.0032
-              : 0.0020) * browScaleFactor;
+              ? 0.0030
+              : 0.0019) * browScaleFactor;
 
-    const browBaseY = m.headHalfH * (isMale ? 0.31 : 0.34);
-    const browY = browBaseY + browOffsetY;
-    const browX = adjustedEyeSpacing + browOffsetX;
-    const browHalfWidth = 0.018 * browScaleFactor;
+    const browCenterNy = (isMale ? 0.295 : 0.325) + browOffsetY / m.headHalfH;
+    const browCenterPhi = side * Math.atan2(adjustedEyeSpacing + browOffsetX, m.headRadius * 0.85);
+    const phiSpan = 0.20 * browScaleFactor;
 
-    const browPoints =
-      fc.eyebrowStyle === 'reta'
-        ? [
-            new THREE.Vector3(side * (browX - browHalfWidth), browY, -0.002),
-            new THREE.Vector3(side * browX, browY, 0.004),
-            new THREE.Vector3(side * (browX + browHalfWidth), browY, -0.004),
-          ]
-        : [
-            new THREE.Vector3(side * (browX - browHalfWidth), browY - 0.003 * browScaleFactor, -0.002),
-            new THREE.Vector3(side * browX, browY + (isMale ? 0.004 : 0.006) * browScaleFactor, 0.004),
-            new THREE.Vector3(side * (browX + browHalfWidth), browY - 0.003 * browScaleFactor, -0.006),
-          ];
-    const browArc = new THREE.CatmullRomCurve3(browPoints);
-    const brow = new THREE.Mesh(new THREE.TubeGeometry(browArc, 14, browRadius, 6, false), browMat);
+    const browPts: THREE.Vector3[] = [];
+    for (let k = -2; k <= 2; k++) {
+      const u = k / 2; // -1 (canto interno) .. +1 (têmpora)
+      const pPhi = browCenterPhi + side * u * phiSpan;
+      const arch =
+        fc.eyebrowStyle === 'reta'
+          ? 0
+          : (1 - u * u) * (isMale ? 0.025 : 0.042) * browScaleFactor;
+      const pNy = browCenterNy + arch;
+      const surfPt = sampleHeadSurfacePoint(
+        pNy,
+        pPhi,
+        m.headRadius,
+        m.headHalfH,
+        opts.avatarGender,
+        0.0018
+      );
+      surfPt.z -= faceZ;
+      browPts.push(surfPt);
+    }
+    const brow = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(browPts), 16, browRadius, 8, false),
+      browMat
+    );
     faceGroup.add(brow);
 
-    // Blush suave nas maçãs do rosto (cy=95 -> -0.21 * headHalfH)
+    // Blush sutil integrado diretamente à superfície das maçãs do rosto
+    const cheekSurf = sampleHeadSurfacePoint(
+      -0.19,
+      side * 0.54,
+      m.headRadius,
+      m.headHalfH,
+      opts.avatarGender,
+      0.0008
+    );
     const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 10), blushMat);
-    cheek.scale.set(1.25, 0.68, 0.28);
-    cheek.position.set(side * (m.headRadius * 0.56), -m.headHalfH * 0.20, -0.008);
-    cheek.rotation.y = side * 0.28;
+    cheek.scale.set(1.22, 0.65, 0.16);
+    cheek.position.set(cheekSurf.x, cheekSurf.y, cheekSurf.z - faceZ);
+    cheek.rotation.y = side * 0.42;
     faceGroup.add(cheek);
 
     return { upperLidPivot, eyeInner };
@@ -848,63 +2349,38 @@ export function createAvatar3DRig(opts: {
   const leftEyeRig = buildEyeWithBlink(-1);
   const rightEyeRig = buildEyeWithBlink(1);
 
-  // Nariz delicado idêntico ao 2D com estilo personalizado e ajustes posicionais/escala
+  // Nariz esculpido contínuo alinhado exatamente sobre a ponte nasal facial
   const noseOffsetX = (fc.nosePosX ?? 0) * 0.0006;
   const noseOffsetY = (fc.nosePosY ?? 0) * 0.00075;
   const noseScaleFactor = Math.max(0.5, Math.min(1.8, fc.noseScale ?? 1.0));
 
-  const noseGroup = new THREE.Group();
-  noseGroup.position.set(noseOffsetX, -m.headHalfH * 0.08 + noseOffsetY, 0.011);
-  noseGroup.scale.set(noseScaleFactor, noseScaleFactor, noseScaleFactor);
-
-  const noseBridgeCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, m.headHalfH * 0.12, 0.001),
-    new THREE.Vector3(0, 0, 0.0065),
-    new THREE.Vector3(0, -m.headHalfH * 0.13, 0.0105),
-  ]);
-  const noseBridge = new THREE.Mesh(
-    new THREE.TubeGeometry(noseBridgeCurve, 10, 0.0032, 8, false),
-    skinMat
+  const noseY = -m.headHalfH * 0.09 + noseOffsetY;
+  const noseSurf = sampleHeadSurfacePoint(
+    noseY / m.headHalfH,
+    0,
+    m.headRadius,
+    m.headHalfH,
+    opts.avatarGender,
+    -0.001
   );
-  if (fc.noseStyle === 'delicado') {
-    noseBridge.scale.set(0.68, 0.95, 0.95);
-  } else if (fc.noseStyle === 'reto') {
-    noseBridge.scale.set(0.85, 1.05, 1.15);
-  } else if (fc.noseStyle === 'arredondado') {
-    noseBridge.scale.set(0.98, 1.0, 1.20);
-  } else {
-    noseBridge.scale.set(0.75, 1, 1.05);
-  }
-
-  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.0052, 12, 10), skinMat);
-  if (fc.noseStyle === 'delicado') {
-    noseTip.scale.set(0.95, 0.70, 0.90);
-  } else if (fc.noseStyle === 'arredondado') {
-    noseTip.scale.set(1.35, 0.92, 1.15);
-  } else {
-    noseTip.scale.set(1.16, 0.80, 1.02);
-  }
-  noseTip.position.set(0, -m.headHalfH * 0.145, 0.010);
-
-  // Sombra delicada sob a ponta do nariz (M137.5,96.2 Q140,97.4 142.8,96)
-  const noseShadowCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.0048, -m.headHalfH * 0.165, 0.0065),
-    new THREE.Vector3(0, -m.headHalfH * 0.178, 0.0092),
-    new THREE.Vector3(0.0048, -m.headHalfH * 0.165, 0.0065),
-  ]);
-  const noseUnderShadow = new THREE.Mesh(
-    new THREE.TubeGeometry(noseShadowCurve, 8, 0.00085, 6, false),
-    skinShadowMat
-  );
-  noseGroup.add(noseBridge, noseTip, noseUnderShadow);
+  const noseGroup = createSculptedNoseMesh(fc.noseStyle, skinMat, skinShadowMat, m.headHalfH);
+  noseGroup.position.set(noseOffsetX, noseY, noseSurf.z - faceZ);
+  noseGroup.scale.setScalar(noseScaleFactor);
   faceGroup.add(noseGroup);
 
-  // Lábios esculpidos com estilo personalizado e ajustes posicionais/escala
+  // Lábios 3D curvos integrados ao contorno inferior da face
   const mouthOffsetX = (fc.mouthPosX ?? 0) * 0.0006;
   const mouthOffsetY = (fc.mouthPosY ?? 0) * 0.00075;
   const mouthScaleFactor = Math.max(0.5, Math.min(1.8, fc.mouthScale ?? 1.0));
 
-  const lipsGroup = createLipsMesh(isMale, isNeutral, lipMat, creaseMat, m.headHalfH);
+  const lipsGroup = createLipsMesh(
+    isMale,
+    isNeutral,
+    lipMat,
+    creaseMat,
+    m.headHalfH,
+    m.headRadius
+  );
   if (fc.mouthStyle === 'cheia') lipsGroup.scale.set(1, 1.22, 1);
   else if (fc.mouthStyle === 'delicada') lipsGroup.scale.set(0.90, 0.78, 0.90);
   else if (fc.mouthStyle === 'natural') lipsGroup.scale.set(0.98, 0.92, 0.95);
@@ -913,206 +2389,23 @@ export function createAvatar3DRig(opts: {
   lipsGroup.scale.multiplyScalar(mouthScaleFactor);
   lipsGroup.position.x += mouthOffsetX;
   lipsGroup.position.y += mouthOffsetY;
-  lipsGroup.position.z = isMale ? -0.001 : -0.0055;
+
+  const lipSurf = sampleHeadSurfacePoint(
+    (lipsGroup.position.y / m.headHalfH),
+    0,
+    m.headRadius,
+    m.headHalfH,
+    opts.avatarGender,
+    0.0005
+  );
+  lipsGroup.position.z = lipSurf.z - faceZ;
   faceGroup.add(lipsGroup);
 
   // =========================================================================
-  // 5. BRAÇOS E MÃOS ARTICULADAS COM 5 DEDOS (Pose paralela Masc / A-frame Fem)
-  // =========================================================================
-  const armR = isMale ? 0.036 : isNeutral ? 0.030 : 0.025;
-  const buildArm = (side: -1 | 1) => {
-    const upper = new THREE.Group();
-    upper.position.set(side * (m.shoulderHalfW + 0.004), m.torsoH * 0.87, 0);
-    torso.add(upper);
-
-    // Esfera anatômica do deltoide / encaixe do ombro (elimina corte seco e frestas na rotação)
-    const shoulderDeltoid = new THREE.Mesh(
-      new THREE.SphereGeometry(armR * 1.04, 16, 14),
-      skinMat
-    );
-    shoulderDeltoid.scale.set(1.0, 1.08, 0.98);
-    shoulderDeltoid.castShadow = true;
-    upper.add(shoulderDeltoid);
-
-    // Perfil cônico natural do braço (deltoide -> cotovelo)
-    const upperGeo = new THREE.CylinderGeometry(armR, armR * 0.82, m.upperArmLen, 16);
-    const upperMesh = new THREE.Mesh(upperGeo, skinMat);
-    upperMesh.position.y = -m.upperArmLen * 0.5;
-    upperMesh.castShadow = true;
-    upper.add(upperMesh);
-
-    const elbow = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.83, 14, 12), skinMat);
-    elbow.position.y = -m.upperArmLen;
-    upper.add(elbow);
-
-    const forearm = new THREE.Group();
-    forearm.position.set(0, -m.upperArmLen, 0);
-    upper.add(forearm);
-
-    // Calota de transição concêntrica do cotovelo no topo do antebraço (zero frestas ao flexionar)
-    const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.83, 14, 12), skinMat);
-    elbowCap.castShadow = true;
-    forearm.add(elbowCap);
-
-    const foreMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(armR * 0.82, armR * 0.62, m.forearmLen, 16),
-      skinMat
-    );
-    foreMesh.position.y = -m.forearmLen * 0.5;
-    foreMesh.castShadow = true;
-    forearm.add(foreMesh);
-
-    // Articulação esférica de punho conectando o antebraço suavemente à mão
-    const wristBall = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.63, 12, 10), skinMat);
-    wristBall.position.set(0, -m.forearmLen, 0.001);
-    forearm.add(wristBall);
-
-    // Mão estilizada com palma + polegar + 4 dedos alongados (igual aos 5 dedos do 2D)
-    const handGroup = new THREE.Group();
-    handGroup.position.set(0, -m.forearmLen - 0.007, 0.002);
-
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(armR * 0.72, 12, 10), skinMat);
-    palm.scale.set(0.86, 1.15, 0.52);
-    handGroup.add(palm);
-
-    const thumb = new THREE.Mesh(
-      new THREE.CapsuleGeometry(armR * 0.18, 0.020, 4, 6),
-      skinMat
-    );
-    thumb.position.set(-side * armR * 0.62, 0.002, 0.010);
-    thumb.rotation.z = side * 0.52;
-    handGroup.add(thumb);
-
-    const fingerOffsets = [-1.35, -0.45, 0.45, 1.35];
-    const fingerLengths = [0.024, 0.028, 0.026, 0.021];
-    fingerOffsets.forEach((f, idx) => {
-      const finger = new THREE.Mesh(
-        new THREE.CapsuleGeometry(armR * 0.13, fingerLengths[idx], 4, 6),
-        skinMat
-      );
-      finger.position.set(f * armR * 0.24, -armR * 0.94 - fingerLengths[idx] * 0.3, 0.002);
-      finger.rotation.x = 0.14;
-      finger.rotation.z = f * -0.05;
-      handGroup.add(finger);
-    });
-
-    forearm.add(handGroup);
-    return { upper, forearm };
-  };
-
-  const leftArm = buildArm(-1);
-  const rightArm = buildArm(1);
-
-  // =========================================================================
-  // 6. PERNAS ESCULPIDAS (Coxa + Panturrilha anatômica + Pés descalços com 5 dedos)
-  // =========================================================================
-  const thighTopR = isMale ? 0.060 : isNeutral ? 0.061 : 0.062;
-  const buildLeg = (side: -1 | 1) => {
-    const thigh = new THREE.Group();
-    thigh.position.set(side * m.hipX, -0.01, 0);
-    pelvis.add(thigh);
-
-    // Esfera anatômica do quadril / cabeça do fêmur (mantém volume preenchido sem recorte)
-    const hipJoint = new THREE.Mesh(
-      new THREE.SphereGeometry(thighTopR * 0.98, 18, 14),
-      skinMat
-    );
-    hipJoint.scale.set(1.0, 1.03, 0.95);
-    hipJoint.castShadow = true;
-    thigh.add(hipJoint);
-
-    // Coxa esculpida com LatheGeometry acompanhando a silhueta curvilínea 2D
-    const thighPts = [
-      new THREE.Vector2(thighTopR * 0.70, -m.thighLen),
-      new THREE.Vector2(thighTopR * 0.80, -m.thighLen * 0.68),
-      new THREE.Vector2(thighTopR * 0.96, -m.thighLen * 0.28),
-      new THREE.Vector2(thighTopR * 1.0, 0),
-    ];
-    const thighGeo = new THREE.LatheGeometry(thighPts, 20);
-    const thighMesh = new THREE.Mesh(thighGeo, skinMat);
-    thighMesh.castShadow = true;
-    thigh.add(thighMesh);
-
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(thighTopR * 0.70, 14, 12), skinMat);
-    knee.position.y = -m.thighLen;
-    thigh.add(knee);
-
-    const calf = new THREE.Group();
-    calf.position.set(0, -m.thighLen, 0);
-    thigh.add(calf);
-
-    // Calota de transição do joelho no topo da panturrilha (zero fresta em poses flexionadas)
-    const kneeCap = new THREE.Mesh(
-      new THREE.SphereGeometry(thighTopR * 0.70, 16, 12),
-      skinMat
-    );
-    kneeCap.castShadow = true;
-    calf.add(kneeCap);
-
-    // Panturrilha com curva muscular natural até o tornozelo fino
-    const calfPts = [
-      new THREE.Vector2(thighTopR * 0.44, -m.calfLen),
-      new THREE.Vector2(thighTopR * 0.56, -m.calfLen * 0.66),
-      new THREE.Vector2(thighTopR * 0.74, -m.calfLen * 0.30),
-      new THREE.Vector2(thighTopR * 0.69, 0),
-    ];
-    const calfGeo = new THREE.LatheGeometry(calfPts, 20);
-    const calfMesh = new THREE.Mesh(calfGeo, skinMat);
-    calfMesh.castShadow = true;
-    calf.add(calfMesh);
-
-    const foot = new THREE.Group();
-    foot.position.set(0, -m.calfLen, 0);
-    calf.add(foot);
-
-    // Esfera anatômica do tornozelo ligando a canela suavemente ao pé
-    const ankleBall = new THREE.Mesh(
-      new THREE.SphereGeometry(thighTopR * 0.48, 14, 12),
-      skinMat
-    );
-    ankleBall.scale.set(0.94, 1.0, 0.94);
-    foot.add(ankleBall);
-
-    // Pé descalço anatômico encostado perfeitamente no chão (Y = -footH + 0.01)
-    const heelAnkle = new THREE.Mesh(
-      new THREE.CylinderGeometry(thighTopR * 0.44, thighTopR * 0.50, 0.042, 16),
-      skinMat
-    );
-    heelAnkle.position.set(0, -0.020, -0.004);
-
-    const footBridge = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.026, 0.088, 6, 12),
-      skinMat
-    );
-    footBridge.rotation.x = Math.PI * 0.45;
-    footBridge.scale.set(1.18, 1.0, 0.68);
-    footBridge.position.set(0, -0.032, 0.042);
-    footBridge.castShadow = true;
-
-    foot.add(heelAnkle, footBridge);
-
-    // 5 dedos do pé descalço alinhados para frente
-    for (let t = 0; t < 5; t++) {
-      const isInner = t === 0;
-      const offsetNorm = (t - 2) * 0.011 * -side;
-      const toeR = isInner ? 0.0075 : 0.0058 - t * 0.0005;
-      const toe = new THREE.Mesh(new THREE.SphereGeometry(toeR, 8, 8), skinMat);
-      toe.scale.set(0.95, 0.75, 1.35);
-      toe.position.set(offsetNorm, -0.040, 0.098 - t * 0.0025);
-      foot.add(toe);
-    }
-
-    return { thigh, calf, foot };
-  };
-
-  const leftLeg = buildLeg(-1);
-  const rightLeg = buildLeg(1);
-
-  // =========================================================================
-  // 7. SOQUETES DE ANEXAÇÃO PARA ROUPAS E ACESSÓRIOS
+  // 5. SOQUETES DE ANEXAÇÃO PARA ROUPAS E ACESSÓRIOS
   // =========================================================================
   const eyesSocket = new THREE.Group();
-  eyesSocket.position.set(0, eyeY, faceZ + 0.012);
+  eyesSocket.position.set(0, eyeY, faceZ + 0.004);
   head.add(eyesSocket);
 
   const neckSocket = new THREE.Group();
@@ -1128,16 +2421,16 @@ export function createAvatar3DRig(opts: {
   torso.add(waistSocket);
 
   const handRSocket = new THREE.Group();
-  handRSocket.position.set(0, -m.forearmLen - 0.025, 0.02);
-  rightArm.forearm.add(handRSocket);
+  handRSocket.position.set(0, -m.forearmLen - armR * 1.55, armR * 0.72);
+  rightForearm.add(handRSocket);
 
   const wristLSocket = new THREE.Group();
-  wristLSocket.position.set(0, -m.forearmLen + 0.022, 0);
-  leftArm.forearm.add(wristLSocket);
+  wristLSocket.position.set(0, -m.forearmLen + 0.020, 0);
+  leftForearm.add(wristLSocket);
 
   const wristRSocket = new THREE.Group();
-  wristRSocket.position.set(0, -m.forearmLen + 0.022, 0);
-  rightArm.forearm.add(wristRSocket);
+  wristRSocket.position.set(0, -m.forearmLen + 0.020, 0);
+  rightForearm.add(wristRSocket);
 
   const clothingLayer = new THREE.Group();
   clothingLayer.name = 'ClothingLayer';
@@ -1150,16 +2443,16 @@ export function createAvatar3DRig(opts: {
     torso,
     neck,
     head,
-    leftUpperArm: leftArm.upper,
-    rightUpperArm: rightArm.upper,
-    leftForearm: leftArm.forearm,
-    rightForearm: rightArm.forearm,
-    leftThigh: leftLeg.thigh,
-    rightThigh: rightLeg.thigh,
-    leftCalf: leftLeg.calf,
-    rightCalf: rightLeg.calf,
-    leftFoot: leftLeg.foot,
-    rightFoot: rightLeg.foot,
+    leftUpperArm,
+    rightUpperArm,
+    leftForearm,
+    rightForearm,
+    leftThigh,
+    rightThigh,
+    leftCalf,
+    rightCalf,
+    leftFoot,
+    rightFoot,
     eyeBlink: {
       leftLidPivot: leftEyeRig.upperLidPivot,
       rightLidPivot: rightEyeRig.upperLidPivot,
@@ -1179,8 +2472,8 @@ export function createAvatar3DRig(opts: {
       handR: handRSocket,
       wristL: wristLSocket,
       wristR: wristRSocket,
-      leftFoot: leftLeg.foot,
-      rightFoot: rightLeg.foot,
+      leftFoot,
+      rightFoot,
     },
     metrics: m,
     skinTone: opts.skinTone,
@@ -1192,26 +2485,22 @@ export function createAvatar3DRig(opts: {
 
 /**
  * Calcula o fator de fechamento das pálpebras [0 = aberto, 1 = fechado] em ciclo natural de 4.6s
- * (fiel ao `.avatar-eye-blink` 2D, com piscada dupla ocasional para realismo orgânico).
  */
 function computeEyeBlinkFactor(timeSec: number, phaseOffset: number): number {
   const cyclePeriod = 4.6;
   const total = timeSec + phaseOffset;
   const cycleIndex = Math.floor(total / cyclePeriod);
-  const localT = (total % cyclePeriod) / cyclePeriod; // [0..1)
+  const localT = (total % cyclePeriod) / cyclePeriod;
 
-  // Piscada principal suave entre 90% e 96% do ciclo (~270ms)
   let blink = 0;
   if (localT >= 0.90 && localT <= 0.96) {
     const u = (localT - 0.90) / 0.06;
     blink = Math.sin(u * Math.PI);
   } else if (cycleIndex % 3 === 1 && localT >= 0.81 && localT <= 0.865) {
-    // Piscada dupla natural a cada 3 ciclos
     const u = (localT - 0.81) / 0.055;
     blink = Math.sin(u * Math.PI) * 0.95;
   }
 
-  // Curva rápida de fechamento e abertura suave
   return Math.pow(blink, 0.82);
 }
 
@@ -1248,7 +2537,6 @@ interface JointPoseState {
 
 const rigAnimStates = new WeakMap<Avatar3DRig, JointPoseState>();
 
-// Objeto scratch pré-alocado para metas de articulação (zero alocações por frame)
 const _tgt: JointPoseState = {
   initialized: true,
   lastTimeSec: 0,
@@ -1318,41 +2606,28 @@ function getOrCreateRigAnimState(rig: Avatar3DRig): JointPoseState {
   return st;
 }
 
-function smoothstep01(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.0001, edge1 - edge0)));
-  return t * t * (3 - 2 * t);
-}
-
-/**
- * Calcula pose dinâmica quando o avatar está parado ('idle') alternando entre 6 atitudes
- * naturais (contrapposto mão na cintura, olhar curioso, checar relógio, alongamento,
- * braços cruzados confiantes e balanço sutil) com transição suave e fase individual.
- */
 function applyDynamicIdleTargets(
   timeSec: number,
   phaseSeed: number,
   restArmZ: number,
   isMale: boolean,
-  breathe: number,
+  breathe: number
 ): void {
   const localTime = timeSec + phaseSeed * 2.3;
   const poseDuration = 4.6;
   const totalPoses = 6;
   const cyclePos = localTime / poseDuration;
   const poseIdx = Math.floor(cyclePos) % totalPoses;
-  const u = cyclePos - Math.floor(cyclePos); // [0..1)
+  const u = cyclePos - Math.floor(cyclePos);
 
-  // Envelope suave de entrada e saída dentro da janela de 4.6s (0..0.18 fade-in, 0.82..1 fade-out)
-  const blend = smoothstep01(0, 0.2, u) * (1 - smoothstep01(0.8, 1, u));
+  const blend = smooth01(0, 0.2, u) * (1 - smooth01(0.8, 1, u));
 
-  // Base orgânica contínua de respiração
   _tgt.torsoX = breathe * 0.45;
   _tgt.lArmZ = -restArmZ - breathe * 0.5;
   _tgt.rArmZ = restArmZ + breathe * 0.5;
   _tgt.headY = Math.sin(localTime * 0.65) * 0.05;
 
   if (poseIdx === 0) {
-    // 1. Relaxado atento com leve contrapposto e olhar suave
     _tgt.pelvisZ = 0.03 * blend;
     _tgt.torsoZ = -0.024 * blend;
     _tgt.headY += Math.sin(u * Math.PI * 2) * 0.14 * blend;
@@ -1360,7 +2635,6 @@ function applyDynamicIdleTargets(
     _tgt.rThighX = -0.08 * blend;
     _tgt.rCalfX = 0.12 * blend;
   } else if (poseIdx === 1) {
-    // 2. Mão na cintura estilosa + peso apoiado em uma perna
     _tgt.pelvisZ = -0.055 * blend;
     _tgt.torsoZ = 0.04 * blend;
     _tgt.torsoY = -0.08 * blend;
@@ -1374,7 +2648,6 @@ function applyDynamicIdleTargets(
     _tgt.lForeX = -0.52 * blend;
     _tgt.rArmZ = restArmZ + 0.08 * blend;
   } else if (poseIdx === 2) {
-    // 3. Olhando ao redor com curiosidade
     const glance = Math.sin(u * Math.PI * 2 - 0.5);
     _tgt.torsoY = glance * 0.16 * blend;
     _tgt.headY = glance * 0.34 * blend;
@@ -1383,7 +2656,6 @@ function applyDynamicIdleTargets(
     _tgt.rArmX = 0.07 * Math.sin(u * Math.PI) * blend;
     _tgt.rForeX = -0.22 * blend;
   } else if (poseIdx === 3) {
-    // 4. Olhar rápido no pulso / relógio ou pensar no queixo
     _tgt.torsoY = 0.07 * blend;
     _tgt.headX = 0.18 * blend;
     _tgt.headY = -0.14 * blend;
@@ -1394,7 +2666,6 @@ function applyDynamicIdleTargets(
     _tgt.rArmZ = restArmZ + 0.05 * blend;
     _tgt.rThighZ = (isMale ? 0.04 : 0.03) * blend;
   } else if (poseIdx === 4) {
-    // 5. Braços levemente cruzados / postura confiante de passarela
     _tgt.pelvisZ = 0.04 * blend;
     _tgt.torsoX = -0.03 * blend;
     _tgt.headY = -0.09 * Math.sin(u * Math.PI) * blend;
@@ -1410,7 +2681,6 @@ function applyDynamicIdleTargets(
     _tgt.rThighX = -0.09 * blend;
     _tgt.rCalfX = 0.14 * blend;
   } else {
-    // 6. Alongamento sutil dos ombros + batida leve de pé
     const stretch = Math.sin(u * Math.PI);
     const footTap = Math.max(0, Math.sin(u * Math.PI * 6));
     _tgt.bodyY = stretch * 0.018 * blend;
@@ -1425,9 +2695,6 @@ function applyDynamicIdleTargets(
   }
 }
 
-/**
- * Coreografias procedurais 3D completas para as 12 animações de dança da Starplaza.
- */
 function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ: number): void {
   if (danceId === 'anim_aceno_amigavel') {
     const wave = Math.sin(timeSec * 8.4);
@@ -1437,12 +2704,10 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
     _tgt.torsoZ = -sway * 0.04;
     _tgt.headZ = 0.11 + sway * 0.05;
     _tgt.headY = sway * 0.12;
-    // Braço direito erguido acenando com energia
     _tgt.rArmZ = 2.38 + wave * 0.24;
     _tgt.rArmX = -0.25;
     _tgt.rForeX = -0.35;
     _tgt.rForeZ = wave * 0.48;
-    // Mão esquerda na cintura
     _tgt.lArmZ = -0.52;
     _tgt.lForeZ = 0.85;
     _tgt.lForeX = -0.45;
@@ -1502,7 +2767,6 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
     _tgt.lCalfX = snap > 0 ? 0.42 : 0.05;
     _tgt.rCalfX = snap < 0 ? 0.42 : 0.05;
     if (bar === 0 || bar === 2) {
-      // Pose sincronizada em V / Idol
       _tgt.lArmZ = -2.1 + snap * 0.22;
       _tgt.rArmZ = 2.1 - snap * 0.22;
       _tgt.lArmX = -0.22;
@@ -1510,7 +2774,6 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
       _tgt.lForeX = -0.45;
       _tgt.rForeX = -0.45;
     } else {
-      // Mãos cruzadas e apontar rítmico
       _tgt.lArmX = -0.85;
       _tgt.rArmX = -0.85;
       _tgt.lArmZ = 0.25;
@@ -1554,12 +2817,10 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
     _tgt.torsoY = Math.sin(p * 0.5) * 0.14;
     _tgt.headX = -0.08;
     _tgt.headY = Math.sin(p * 0.5) * 0.22;
-    // Passo deslizante alternado
     _tgt.lThighX = glide * 0.42;
     _tgt.rThighX = -glide * 0.42;
     _tgt.lCalfX = Math.max(0, -glide * 0.65);
     _tgt.rCalfX = Math.max(0, glide * 0.65);
-    // Um braço segurando chapéu imaginário, outro balançando
     _tgt.rArmX = -1.05;
     _tgt.rArmZ = 0.35;
     _tgt.rForeX = -1.25;
@@ -1569,7 +2830,6 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
   } else if (danceId === 'anim_breakdance_power') {
     const cycle = (timeSec * 0.65) % 2;
     if (cycle < 1.25) {
-      // Top-rock rápido
       const p = timeSec * 10.2;
       const step = Math.sin(p);
       _tgt.bodyY = -0.04 + Math.abs(Math.cos(p)) * 0.06;
@@ -1584,7 +2844,6 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
       _tgt.lForeX = -0.6;
       _tgt.rForeX = -0.6;
     } else {
-      // Freeze baixo poderoso!
       _tgt.bodyY = -0.32;
       _tgt.torsoX = 0.25;
       _tgt.torsoZ = 0.24;
@@ -1624,7 +2883,6 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
     _tgt.headY = -_tgt.torsoY * 0.8;
     _tgt.headZ = bar % 2 === 0 ? -0.09 : 0.09;
     if (bar === 0) {
-      // Moldura ao redor do rosto
       _tgt.lArmZ = -1.95;
       _tgt.rArmZ = 1.95;
       _tgt.lArmX = -0.55;
@@ -1660,7 +2918,6 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
     _tgt.bodyY = 0.06 + Math.sin(p) * 0.03;
     _tgt.torsoX = -0.05;
     _tgt.headZ = 0.06;
-    // Port de bras gracioso acima da cabeça abrindo para os lados
     const port = 0.5 + 0.5 * Math.sin(p);
     _tgt.lArmZ = THREE.MathUtils.lerp(-1.35, -2.55, port);
     _tgt.rArmZ = THREE.MathUtils.lerp(1.35, 2.55, port);
@@ -1670,7 +2927,6 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
     _tgt.rForeZ = THREE.MathUtils.lerp(-0.25, 0.55, port);
     _tgt.lForeX = -0.45;
     _tgt.rForeX = -0.45;
-    // Attitude delicada na perna direita
     _tgt.rThighX = 0.25;
     _tgt.rThighZ = 0.18;
     _tgt.rCalfX = 0.72 + Math.sin(p) * 0.18;
@@ -1691,7 +2947,6 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
     _tgt.rCalfX = 0.45;
     _tgt.lCalfX = 0.14;
   } else {
-    // anim_ritual_sombrio (Eclipse Nocturne)
     const p = timeSec * 2.6;
     const hover = Math.sin(p);
     _tgt.bodyY = 0.22 + hover * 0.075;
@@ -1700,7 +2955,6 @@ function applyDanceTargets(danceId: DanceAnimationId, timeSec: number, restArmZ:
     _tgt.torsoY = Math.cos(p * 0.5) * 0.18;
     _tgt.headX = -0.12;
     _tgt.headY = -_tgt.torsoY * 0.5;
-    // Mão direita ergue o cetro lendário com poder, mão esquerda em gesto arcano
     _tgt.rArmX = -1.05 - hover * 0.15;
     _tgt.rArmZ = 0.52;
     _tgt.rForeX = -0.58;
@@ -1723,7 +2977,6 @@ export function updateAvatarPose(rig: Avatar3DRig, pose: Avatar3DPose, timeSec: 
   const isMale = rig.metrics.gender === 'masculino';
   const isNeutral = rig.metrics.gender === 'neutro';
 
-  // Ângulo A-frame característico do modelo feminino 2D vs braços mais paralelos no masculino
   const restArmZ = isMale ? 0.095 : isNeutral ? 0.165 : 0.245;
 
   resetScratchTargets(restArmZ, isMale);
@@ -1801,7 +3054,7 @@ export function updateAvatarPose(rig: Avatar3DRig, pose: Avatar3DPose, timeSec: 
       rig.eyeBlink.blinkPhaseOffset,
       restArmZ,
       isMale,
-      breathe,
+      breathe
     );
   } else {
     applyDanceTargets(pose, timeSec, restArmZ);
@@ -1874,7 +3127,8 @@ export function updateAvatarPose(rig: Avatar3DRig, pose: Avatar3DPose, timeSec: 
   rig.bodyPivot.position.set(0, st.bodyY, 0);
   rig.pelvis.rotation.set(st.pelvisX, st.pelvisY, st.pelvisZ);
   rig.torso.rotation.set(st.torsoX, st.torsoY, st.torsoZ);
-  rig.head.rotation.set(st.headX, st.headY, st.headZ);
+  rig.neck.rotation.set(st.headX * 0.25, st.headY * 0.22, st.headZ * 0.22);
+  rig.head.rotation.set(st.headX * 0.75, st.headY * 0.78, st.headZ * 0.78);
   rig.leftThigh.rotation.set(st.lThighX, 0, st.lThighZ);
   rig.rightThigh.rotation.set(st.rThighX, 0, st.rThighZ);
   rig.leftCalf.rotation.set(st.lCalfX, 0, 0);
@@ -1884,9 +3138,8 @@ export function updateAvatarPose(rig: Avatar3DRig, pose: Avatar3DPose, timeSec: 
   rig.leftForearm.rotation.set(st.lForeX, 0, st.lForeZ);
   rig.rightForearm.rotation.set(st.rForeX, 0, st.rForeZ);
 
-  // Animação contínua de piscar os olhos (pálpebras + compressão ocular natural)
   const blink = computeEyeBlinkFactor(timeSec, rig.eyeBlink.blinkPhaseOffset);
-  const lidRotX = THREE.MathUtils.lerp(-0.62, 0.36, blink);
+  const lidRotX = THREE.MathUtils.lerp(-0.56, 0.38, blink);
   const eyeScaleY = THREE.MathUtils.lerp(1.0, 0.24, blink);
 
   rig.eyeBlink.leftLidPivot.rotation.x = lidRotX;
