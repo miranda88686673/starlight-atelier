@@ -26,7 +26,7 @@ const FASHION_PALETTES: ColorPaletteEntry[] = [
   { label: 'Grafite Urbano', primary: '#4B505B', secondary: '#282C34', accent: '#94A3B8' },
   { label: 'Rosa Quartzo', primary: '#D8829D', secondary: '#9E4D68', accent: '#FCE7F3' },
   { label: 'Esmeralda Real', primary: '#1E5646', secondary: '#11362B', accent: '#EAB308' },
-  { label: 'Bege Areia', primary: '#CDB89D', secondary: '#9C8468', accent: '#443627' },
+  { label: 'Bege Aveia', primary: '#D6C6AE', secondary: '#A59074', accent: '#443627' },
   { label: 'Cobalto Studio', primary: '#244A9B', secondary: '#162E66', accent: '#BAE6FD' },
   { label: 'Bordeaux Vinho', primary: '#5B1A2B', secondary: '#380E1A', accent: '#FDE68A' },
   { label: 'Terracota Atelier', primary: '#B4533C', secondary: '#7B3422', accent: '#FDE047' },
@@ -34,13 +34,28 @@ const FASHION_PALETTES: ColorPaletteEntry[] = [
 ];
 
 const HAIR_PALETTES: Array<{ label: string; primary: string; secondary: string; accent: string }> = [
-  { label: 'Expresso Escuro', primary: '#231814', secondary: '#3E2A22', accent: '#1A110E' },
-  { label: 'Castanho Mel', primary: '#5A3A28', secondary: '#8A5D41', accent: '#3D2418' },
+  { label: 'Expresso Escuro', primary: '#231814', secondary: '#422D25', accent: '#160E0B' },
+  { label: 'Castanho Mel', primary: '#5E3D29', secondary: '#8E6143', accent: '#3D2418' },
   { label: 'Loiro Dourado', primary: '#D8B26E', secondary: '#F2D89D', accent: '#B88D48' },
-  { label: 'Preto Ônix', primary: '#151519', secondary: '#2D2E36', accent: '#0D0D10' },
-  { label: 'Ruivo Cobre', primary: '#9A3D22', secondary: '#C9633B', accent: '#6B2512' },
-  { label: 'Platinado Gelo', primary: '#E2E4E9', secondary: '#F8FAFC', accent: '#94A3B8' },
+  { label: 'Preto Ônix', primary: '#141519', secondary: '#2D2F38', accent: '#0B0B0E' },
+  { label: 'Ruivo Cobre', primary: '#9A3D22', secondary: '#CE6940', accent: '#6B2512' },
+  { label: 'Platinado Gelo', primary: '#E2E4EA', secondary: '#F8FAFC', accent: '#94A3B8' },
+  { label: 'Chocolate Avelã', primary: '#4A2C1D', secondary: '#724732', accent: '#2E1A11' },
+  { label: 'Preto Azulado', primary: '#181D2B', secondary: '#2E3A54', accent: '#0D1018' },
 ];
+
+const FINISH_PT_LABELS: Record<Material3DFinish, string> = {
+  wool: 'Lã Tricotada',
+  cotton: 'Algodão Puro',
+  leather: 'Couro Legítimo',
+  denim: 'Denim Estruturado',
+  silk: 'Seda Fluida',
+  velvet: 'Veludo Macio',
+  sequin: 'Paetê Brilho',
+  metallic: 'Acabamento Metálico',
+  crystal: 'Cristal Translúcido',
+  neon: 'Néons Luminosos',
+};
 
 interface GarmentBlueprint {
   category: ClothingCategory;
@@ -56,100 +71,251 @@ interface GarmentBlueprint {
   metallicTrim?: boolean;
 }
 
+/** Acessórios clássicos preservados separadamente para não remover nenhum acessório do catálogo */
+export const STANDARD_AM_ACCESSORIES: ClothingItem[] = [
+  {
+    id: 'acc_am_001',
+    name: 'Óculos Aviador Solar',
+    brand: 'Optica Sol',
+    category: 'acessorios',
+    gender: 'unissex',
+    genderStyle: 'unissex',
+    itemClass: 'am',
+    price: 120,
+    zIndex: LAYER_Z_INDEX.acessorios,
+    isVipOnly: false,
+    isLegendary: false,
+    collectionTag: 'Editorial',
+    swatchColor: '#1C1D22',
+    secondaryColor: '#343844',
+    accentColor: '#D4AF37',
+    pattern: 'solid',
+    description: 'Armação metálica aviador com lentes solares chanfradas.',
+    threeSpec: { garmentSilhouette: 'acc_sunglasses', finish: 'metallic', metallicTrim: true },
+  },
+  {
+    id: 'acc_am_002',
+    name: 'Corrente Dog-Tag Prata',
+    brand: 'Atelier Lux',
+    category: 'acessorios',
+    gender: 'masculino',
+    genderStyle: 'masculino',
+    itemClass: 'am',
+    price: 135,
+    zIndex: LAYER_Z_INDEX.acessorios,
+    isVipOnly: false,
+    isLegendary: false,
+    collectionTag: 'Urbano',
+    swatchColor: '#CBD5E1',
+    secondaryColor: '#64748B',
+    accentColor: '#F8FAFC',
+    pattern: 'solid',
+    description: 'Colar urbano com pingente polido em metal escovado.',
+    threeSpec: { garmentSilhouette: 'acc_necklace', finish: 'metallic', metallicTrim: true },
+  },
+  {
+    id: 'acc_am_003',
+    name: 'Relógio Cronógrafo & Pulseira',
+    brand: 'Atelier Lux',
+    category: 'acessorios',
+    gender: 'unissex',
+    genderStyle: 'unissex',
+    itemClass: 'am',
+    price: 160,
+    zIndex: LAYER_Z_INDEX.acessorios,
+    isVipOnly: false,
+    isLegendary: false,
+    collectionTag: 'Luxo',
+    swatchColor: '#D4AF37',
+    secondaryColor: '#1C1D22',
+    accentColor: '#FDE68A',
+    pattern: 'solid',
+    description: 'Relógio cronógrafo 3D de pulso anatômico com elos metálicos.',
+    threeSpec: { garmentSilhouette: 'acc_watch', finish: 'metallic', metallicTrim: true },
+  },
+  {
+    id: 'acc_am_004',
+    name: 'Gorro Knit Inverno Lã',
+    brand: 'Urban Loft',
+    category: 'acessorios',
+    gender: 'unissex',
+    genderStyle: 'unissex',
+    itemClass: 'am',
+    price: 95,
+    zIndex: LAYER_Z_INDEX.acessorios,
+    isVipOnly: false,
+    isLegendary: false,
+    collectionTag: 'Urbano',
+    swatchColor: '#4B505B',
+    secondaryColor: '#282C34',
+    accentColor: '#CBD5E1',
+    pattern: 'striped',
+    description: 'Gorro canelado de lã macia ajustado à curvatura craniana.',
+    threeSpec: { garmentSilhouette: 'acc_hat', finish: 'wool' },
+  },
+  {
+    id: 'acc_am_005',
+    name: 'Bolsa Matelassê Alça Dourada',
+    brand: 'Maison Rosé',
+    category: 'acessorios',
+    gender: 'feminino',
+    genderStyle: 'feminino',
+    itemClass: 'am',
+    price: 220,
+    zIndex: LAYER_Z_INDEX.acessorios,
+    isVipOnly: false,
+    isLegendary: false,
+    collectionTag: 'Luxo',
+    swatchColor: '#1C1D22',
+    secondaryColor: '#343844',
+    accentColor: '#D4AF37',
+    pattern: 'solid',
+    description: 'Bolsa couture em couro matelassê com fecho chanfrado dourado.',
+    threeSpec: { garmentSilhouette: 'acc_bag', finish: 'leather', metallicTrim: true },
+  },
+  {
+    id: 'acc_am_006',
+    name: 'Óculos Gatinho Retrô',
+    brand: 'Optica Sol',
+    category: 'acessorios',
+    gender: 'feminino',
+    genderStyle: 'feminino',
+    itemClass: 'am',
+    price: 125,
+    zIndex: LAYER_Z_INDEX.acessorios,
+    isVipOnly: false,
+    isLegendary: false,
+    collectionTag: 'Editorial',
+    swatchColor: '#7F1D2C',
+    secondaryColor: '#4C101B',
+    accentColor: '#FBBF24',
+    pattern: 'solid',
+    description: 'Óculos retrô estilo gatinho com aro acetinado e hastes finas.',
+    threeSpec: { garmentSilhouette: 'acc_sunglasses', finish: 'metallic', metallicTrim: true },
+  },
+  {
+    id: 'acc_am_007',
+    name: 'Brincos Gota Cristal',
+    brand: 'Atelier Lux',
+    category: 'acessorios',
+    gender: 'feminino',
+    genderStyle: 'feminino',
+    itemClass: 'am',
+    price: 140,
+    zIndex: LAYER_Z_INDEX.acessorios,
+    isVipOnly: false,
+    isLegendary: false,
+    collectionTag: 'Gala',
+    swatchColor: '#E2E8F0',
+    secondaryColor: '#94A3B8',
+    accentColor: '#F8FAFC',
+    pattern: 'solid',
+    description: 'Par de brincos lapidados em cristal translúcido com aro prata.',
+    threeSpec: { garmentSilhouette: 'acc_earrings', finish: 'crystal', metallicTrim: true },
+  },
+];
+
 const MALE_BLUEPRINTS: GarmentBlueprint[] = [
-  // Blusas (22 variantes via paletas)
-  { category: 'blusas', styleName: 'Camisa Social Oxford', brand: 'Monza Uomo', tag: 'Alfaiataria', silhouette: 'silk_shirt', finish: 'cotton', pattern: 'solid', basePrice: 140, metallicTrim: true },
-  { category: 'blusas', styleName: 'Camiseta Streetwear Prisma', brand: 'District Zero', tag: 'Streetwear', silhouette: 'tshirt', finish: 'cotton', pattern: 'striped', basePrice: 95 },
-  { category: 'blusas', styleName: 'Moletom Hoodie Essential', brand: 'Urban Loft', tag: 'Casual Chic', silhouette: 'hoodie', finish: 'cotton', pattern: 'solid', basePrice: 165, volumeScale: 1.05 },
-  { category: 'blusas', styleName: 'Suéter Gola Alta Milano', brand: 'Casa Vittorio', tag: 'Alfaiataria', silhouette: 'turtleneck', finish: 'velvet', pattern: 'solid', basePrice: 155 },
-  { category: 'blusas', styleName: 'Colete Executivo Slim', brand: 'Monza Uomo', tag: 'Gala', silhouette: 'vest_suit', finish: 'silk', pattern: 'plaid', basePrice: 185, metallicTrim: true },
-  // Casacos em sobreposição (18)
-  { category: 'casacos', styleName: 'Jaqueta Bomber Couro Studio', brand: 'District Zero', tag: 'Streetwear', silhouette: 'leather_jacket', finish: 'leather', pattern: 'solid', basePrice: 280, metallicTrim: true },
-  { category: 'casacos', styleName: 'Blazer Estruturado Savile', brand: 'Casa Vittorio', tag: 'Alfaiataria', silhouette: 'blazer', finish: 'cotton', pattern: 'plaid', basePrice: 310, metallicTrim: true },
-  { category: 'casacos', styleName: 'Sobretudo Trench Noturno', brand: 'Atelier du Nord', tag: 'Passarela', silhouette: 'trench_coat', finish: 'velvet', pattern: 'solid', basePrice: 340, metallicTrim: true },
-  { category: 'casacos', styleName: 'Jaqueta Denim Biker', brand: 'District Zero', tag: 'Urbano', silhouette: 'leather_jacket', finish: 'denim', pattern: 'denim', basePrice: 245, metallicTrim: true },
-  // Calças (22)
-  { category: 'calcas', styleName: 'Calça Alfaiataria Vinco', brand: 'Monza Uomo', tag: 'Alfaiataria', silhouette: 'pants_tailored', finish: 'cotton', pattern: 'solid', basePrice: 160, metallicTrim: true },
-  { category: 'calcas', styleName: 'Calça Cargo Tática Utilitária', brand: 'District Zero', tag: 'Streetwear', silhouette: 'pants_cargo', finish: 'cotton', pattern: 'solid', basePrice: 195, metallicTrim: true },
-  { category: 'calcas', styleName: 'Jeans Skinny Destruído', brand: 'Urban Loft', tag: 'Urbano', silhouette: 'pants_skinny', finish: 'denim', pattern: 'denim', basePrice: 150 },
-  { category: 'calcas', styleName: 'Calça Wide Leg Sarja', brand: 'Atelier du Nord', tag: 'Tendência', silhouette: 'pants_wide', finish: 'cotton', pattern: 'striped', basePrice: 175 },
-  { category: 'calcas', styleName: 'Bermuda Chino Resort', brand: 'Casa Vittorio', tag: 'Resort', silhouette: 'shorts', finish: 'cotton', pattern: 'plaid', basePrice: 115 },
-  // Sapatos (16)
-  { category: 'sapatos', styleName: 'Tênis High-Top Urbano', brand: 'District Zero', tag: 'Streetwear', silhouette: 'shoe_sneakers', finish: 'leather', pattern: 'solid', basePrice: 170 },
-  { category: 'sapatos', styleName: 'Bota Chelsea Couro', brand: 'Casa Vittorio', tag: 'Alfaiataria', silhouette: 'shoe_boots', finish: 'leather', pattern: 'solid', basePrice: 230, metallicTrim: true },
-  { category: 'sapatos', styleName: 'Mocassim Metropolitano', brand: 'Monza Uomo', tag: 'Gala', silhouette: 'shoe_sneakers', finish: 'leather', pattern: 'solid', basePrice: 190, metallicTrim: true },
-  // Acessórios (10)
-  { category: 'acessorios', styleName: 'Óculos Aviador Solar', brand: 'Optica Sol', tag: 'Editorial', silhouette: 'acc_sunglasses', finish: 'metallic', pattern: 'solid', basePrice: 120, metallicTrim: true },
-  { category: 'acessorios', styleName: 'Corrente Dog-Tag Prata', brand: 'Atelier Lux', tag: 'Urbano', silhouette: 'acc_necklace', finish: 'metallic', pattern: 'solid', basePrice: 135, metallicTrim: true },
-  { category: 'acessorios', styleName: 'Relógio Cronógrafo & Pulseira', brand: 'Atelier Lux', tag: 'Luxo', silhouette: 'acc_watch', finish: 'metallic', pattern: 'solid', basePrice: 160, metallicTrim: true },
-  { category: 'acessorios', styleName: 'Gorro Knit Inverno', brand: 'Urban Loft', tag: 'Urbano', silhouette: 'acc_hat', finish: 'cotton', pattern: 'striped', basePrice: 95 },
+  // Blusas (Lã, Algodão, Couro)
+  { category: 'blusas', styleName: 'Camisa Social Algodão Pima', brand: 'Monza Uomo', tag: 'Algodão', silhouette: 'silk_shirt', finish: 'cotton', pattern: 'solid', basePrice: 145, metallicTrim: true },
+  { category: 'blusas', styleName: 'Camiseta Algodão Orgânico', brand: 'District Zero', tag: 'Algodão', silhouette: 'tshirt', finish: 'cotton', pattern: 'striped', basePrice: 95 },
+  { category: 'blusas', styleName: 'Moletom Capuz Algodão Pesado', brand: 'Urban Loft', tag: 'Algodão', silhouette: 'hoodie', finish: 'cotton', pattern: 'solid', basePrice: 170, volumeScale: 1.04 },
+  { category: 'blusas', styleName: 'Suéter Tricô Lã Merino', brand: 'Casa Vittorio', tag: 'Lã', silhouette: 'turtleneck', finish: 'wool', pattern: 'solid', basePrice: 185 },
+  { category: 'blusas', styleName: 'Colete Alfaiataria Lã Fria', brand: 'Monza Uomo', tag: 'Lã', silhouette: 'vest_suit', finish: 'wool', pattern: 'plaid', basePrice: 195, metallicTrim: true },
+  // Casacos (Lã, Couro, Algodão)
+  { category: 'casacos', styleName: 'Jaqueta Biker Couro Legítimo', brand: 'District Zero', tag: 'Couro', silhouette: 'leather_jacket', finish: 'leather', pattern: 'solid', basePrice: 295, metallicTrim: true },
+  { category: 'casacos', styleName: 'Jaqueta Bomber Couro & Ribana', brand: 'Urban Loft', tag: 'Couro', silhouette: 'bomber_jacket', finish: 'leather', pattern: 'solid', basePrice: 275, metallicTrim: true },
+  { category: 'casacos', styleName: 'Cardigã Tricô Lã Canelado', brand: 'Atelier du Nord', tag: 'Lã', silhouette: 'cardigan_wool', finish: 'wool', pattern: 'solid', basePrice: 245, metallicTrim: true },
+  { category: 'casacos', styleName: 'Blazer Estruturado Lã Fria', brand: 'Casa Vittorio', tag: 'Lã', silhouette: 'blazer', finish: 'wool', pattern: 'plaid', basePrice: 320, metallicTrim: true },
+  { category: 'casacos', styleName: 'Sobretudo Trench Lã Batida', brand: 'Atelier du Nord', tag: 'Lã', silhouette: 'trench_coat', finish: 'wool', pattern: 'solid', basePrice: 360, metallicTrim: true },
+  { category: 'casacos', styleName: 'Parka Bomber Algodão Sarja', brand: 'District Zero', tag: 'Algodão', silhouette: 'bomber_jacket', finish: 'cotton', pattern: 'solid', basePrice: 240, metallicTrim: true },
+  // Calças (Lã, Algodão, Couro)
+  { category: 'calcas', styleName: 'Calça Alfaiataria Lã Fria', brand: 'Monza Uomo', tag: 'Lã', silhouette: 'pants_tailored', finish: 'wool', pattern: 'solid', basePrice: 180, metallicTrim: true },
+  { category: 'calcas', styleName: 'Calça Chino Algodão Sarja', brand: 'Casa Vittorio', tag: 'Algodão', silhouette: 'pants_tailored', finish: 'cotton', pattern: 'solid', basePrice: 160, metallicTrim: true },
+  { category: 'calcas', styleName: 'Calça Cargo Bolsos Algodão', brand: 'District Zero', tag: 'Algodão', silhouette: 'pants_cargo', finish: 'cotton', pattern: 'solid', basePrice: 195, metallicTrim: true },
+  { category: 'calcas', styleName: 'Calça Couro Slim Fit', brand: 'District Zero', tag: 'Couro', silhouette: 'pants_skinny', finish: 'leather', pattern: 'solid', basePrice: 230, metallicTrim: true },
+  { category: 'calcas', styleName: 'Calça Wide Leg Lã Xadrez', brand: 'Atelier du Nord', tag: 'Lã', silhouette: 'pants_wide', finish: 'wool', pattern: 'plaid', basePrice: 190 },
+  { category: 'calcas', styleName: 'Bermuda Resort Algodão Linho', brand: 'Casa Vittorio', tag: 'Algodão', silhouette: 'shorts', finish: 'cotton', pattern: 'striped', basePrice: 120 },
+  // Sapatos (Couro, Algodão)
+  { category: 'sapatos', styleName: 'Sapato Oxford Couro Clássico', brand: 'Monza Uomo', tag: 'Couro', silhouette: 'shoe_oxford', finish: 'leather', pattern: 'solid', basePrice: 215, metallicTrim: true },
+  { category: 'sapatos', styleName: 'Mocassim Italiano Couro', brand: 'Casa Vittorio', tag: 'Couro', silhouette: 'shoe_loafers', finish: 'leather', pattern: 'solid', basePrice: 205, metallicTrim: true },
+  { category: 'sapatos', styleName: 'Bota Coturno Couro Tratado', brand: 'Atelier du Nord', tag: 'Couro', silhouette: 'shoe_boots', finish: 'leather', pattern: 'solid', basePrice: 245, metallicTrim: true },
+  { category: 'sapatos', styleName: 'Tênis Urbano Lona Algodão', brand: 'District Zero', tag: 'Algodão', silhouette: 'shoe_sneakers', finish: 'cotton', pattern: 'solid', basePrice: 165 },
 ];
 
 const MALE_HAIR_BLUEPRINTS: Array<{ styleName: string; silhouette: Hair3DSilhouette; price: number }> = [
-  { styleName: 'Topete Texturizado Quiff', silhouette: 'quiff_textured', price: 145 },
-  { styleName: 'Pompadour Clássico', silhouette: 'pompadour', price: 165 },
-  { styleName: 'Corte Executivo Lateral', silhouette: 'executive_part', price: 135 },
-  { styleName: 'Undercut Fade Moderno', silhouette: 'undercut_fade', price: 155 },
-  { styleName: 'Cachos Fade Definidos', silhouette: 'curly_fade', price: 150 },
-  { styleName: 'Slick Back Noturno', silhouette: 'slick_back', price: 160 },
+  { styleName: 'Topete Quiff Texturizado', silhouette: 'quiff_textured', price: 145 },
+  { styleName: 'Pompadour Volumoso Clássico', silhouette: 'pompadour', price: 165 },
+  { styleName: 'Executivo Risca Lateral', silhouette: 'executive_part', price: 135 },
+  { styleName: 'Undercut Fade Degradê', silhouette: 'undercut_fade', price: 155 },
+  { styleName: 'Cachos Fade Definidos', silhouette: 'curly_fade', price: 155 },
+  { styleName: 'Slick Back Penteado Atrás', silhouette: 'slick_back', price: 160 },
+  { styleName: 'Buzz Taper Navalhado', silhouette: 'buzz_taper', price: 125 },
+  { styleName: 'Surfista Médio Repicado', silhouette: 'surfer_medium', price: 165 },
+  { styleName: 'Dreads Curtos Texturizados', silhouette: 'dreads_short', price: 175 },
+  { styleName: 'Wolf Cut Camadas Mullet', silhouette: 'wolf_cut', price: 180 },
 ];
 
 const FEMALE_BLUEPRINTS: GarmentBlueprint[] = [
-  // Blusas (16)
-  { category: 'blusas', styleName: 'Camisa Seda Fluida', brand: 'Maison Rosé', tag: 'Casual Chic', silhouette: 'silk_shirt', finish: 'silk', pattern: 'solid', basePrice: 155, metallicTrim: true },
-  { category: 'blusas', styleName: 'Corset Estruturado Atelier', brand: 'Velours Paris', tag: 'Alta Costura', silhouette: 'corset', finish: 'velvet', pattern: 'solid', basePrice: 210, metallicTrim: true },
-  { category: 'blusas', styleName: 'Cropped Ombro a Ombro', brand: 'Luna Bloom', tag: 'Y2K', silhouette: 'off_shoulder', finish: 'silk', pattern: 'floral', basePrice: 130 },
-  { category: 'blusas', styleName: 'Moletom Cropped Lounge', brand: 'Urban Loft', tag: 'Streetwear', silhouette: 'cropped', finish: 'cotton', pattern: 'solid', basePrice: 145 },
-  { category: 'blusas', styleName: 'Gola Alta Cashmere', brand: 'Atelier du Nord', tag: 'Clássico', silhouette: 'turtleneck', finish: 'cotton', pattern: 'striped', basePrice: 150 },
-  // Casacos em sobreposição (16)
-  { category: 'casacos', styleName: 'Blazer Cropped Chanel', brand: 'Maison Rosé', tag: 'Alfaiataria', silhouette: 'blazer', finish: 'cotton', pattern: 'plaid', basePrice: 290, metallicTrim: true },
-  { category: 'casacos', styleName: 'Jaqueta Couro Moto Chic', brand: 'District Zero', tag: 'Streetwear', silhouette: 'leather_jacket', finish: 'leather', pattern: 'solid', basePrice: 275, metallicTrim: true },
-  { category: 'casacos', styleName: 'Sobretudo Parisien Longo', brand: 'Velours Paris', tag: 'Inverno', silhouette: 'trench_coat', finish: 'velvet', pattern: 'solid', basePrice: 345, metallicTrim: true },
-  { category: 'casacos', styleName: 'Jaqueta Jeans Cropped', brand: 'Luna Bloom', tag: 'Urbano', silhouette: 'leather_jacket', finish: 'denim', pattern: 'denim', basePrice: 230, metallicTrim: true },
-  // Vestidos (18)
-  { category: 'vestidos', styleName: 'Vestido Evasê Seda', brand: 'Maison Rosé', tag: 'Romântico', silhouette: 'dress_aline', finish: 'silk', pattern: 'floral', basePrice: 260, lengthScale: 1.0, metallicTrim: true },
-  { category: 'vestidos', styleName: 'Vestido Festa Mini Paetê', brand: 'Velours Paris', tag: 'Festa', silhouette: 'dress_mini_party', finish: 'sequin', pattern: 'sequin', basePrice: 310, lengthScale: 0.95, metallicTrim: true },
-  { category: 'vestidos', styleName: 'Vestido Sereia Gala', brand: 'Atelier Lux', tag: 'Alta Costura', silhouette: 'dress_mermaid', finish: 'silk', pattern: 'solid', basePrice: 410, lengthScale: 1.08, metallicTrim: true },
-  { category: 'vestidos', styleName: 'Vestido Baile Princesa', brand: 'Atelier Lux', tag: 'Gala', silhouette: 'dress_ballgown', finish: 'velvet', pattern: 'solid', basePrice: 460, lengthScale: 1.05, metallicTrim: true },
-  { category: 'vestidos', styleName: 'Vestido Blazer Passarela', brand: 'Maison Rosé', tag: 'Alfaiataria', silhouette: 'dress_blazer', finish: 'cotton', pattern: 'plaid', basePrice: 285, metallicTrim: true },
-  // Calças & Saias (20)
-  { category: 'calcas', styleName: 'Saia Plissada Colegial', brand: 'Luna Bloom', tag: 'Y2K', silhouette: 'skirt_pleated', finish: 'cotton', pattern: 'plaid', basePrice: 145 },
-  { category: 'calcas', styleName: 'Saia Midi Seda Fluida', brand: 'Maison Rosé', tag: 'Casual Chic', silhouette: 'skirt_midi', finish: 'silk', pattern: 'floral', basePrice: 175 },
-  { category: 'calcas', styleName: 'Minissaia Couro Cintura Alta', brand: 'District Zero', tag: 'Urbano', silhouette: 'skirt_mini', finish: 'leather', pattern: 'solid', basePrice: 155, metallicTrim: true },
-  { category: 'calcas', styleName: 'Calça Wide Leg Pantalona', brand: 'Maison Rosé', tag: 'Alfaiataria', silhouette: 'pants_wide', finish: 'cotton', pattern: 'solid', basePrice: 185, metallicTrim: true },
-  { category: 'calcas', styleName: 'Jeans Skinny Vintage', brand: 'Luna Bloom', tag: 'Casual', silhouette: 'pants_skinny', finish: 'denim', pattern: 'denim', basePrice: 160 },
-  // Sapatos (12)
-  { category: 'sapatos', styleName: 'Scarpin Salto Fino Verniz', brand: 'Velours Paris', tag: 'Gala', silhouette: 'shoe_heels', finish: 'leather', pattern: 'solid', basePrice: 195, metallicTrim: true },
-  { category: 'sapatos', styleName: 'Bota Cano Alto Couro', brand: 'Atelier du Nord', tag: 'Inverno', silhouette: 'shoe_boots', finish: 'leather', pattern: 'solid', basePrice: 245, metallicTrim: true },
-  { category: 'sapatos', styleName: 'Sandália Tiras Cristal', brand: 'Atelier Lux', tag: 'Festa', silhouette: 'shoe_sandals', finish: 'silk', pattern: 'solid', basePrice: 175, metallicTrim: true },
-  { category: 'sapatos', styleName: 'Tênis Plataforma Branco', brand: 'Luna Bloom', tag: 'Streetwear', silhouette: 'shoe_sneakers', finish: 'leather', pattern: 'solid', basePrice: 165 },
-  // Acessórios (6)
-  { category: 'acessorios', styleName: 'Bolsa Matelassê Alça Dourada', brand: 'Maison Rosé', tag: 'Luxo', silhouette: 'acc_bag', finish: 'leather', pattern: 'solid', basePrice: 220, metallicTrim: true },
-  { category: 'acessorios', styleName: 'Óculos Gatinho Retrô', brand: 'Optica Sol', tag: 'Editorial', silhouette: 'acc_sunglasses', finish: 'metallic', pattern: 'solid', basePrice: 125, metallicTrim: true },
-  { category: 'acessorios', styleName: 'Brincos Gota Cristal', brand: 'Atelier Lux', tag: 'Gala', silhouette: 'acc_earrings', finish: 'crystal', pattern: 'solid', basePrice: 140, metallicTrim: true },
+  // Blusas (Lã, Algodão, Couro)
+  { category: 'blusas', styleName: 'Camisa Social Algodão Leve', brand: 'Maison Rosé', tag: 'Algodão', silhouette: 'silk_shirt', finish: 'cotton', pattern: 'solid', basePrice: 155, metallicTrim: true },
+  { category: 'blusas', styleName: 'Corset Couro Estruturado', brand: 'Velours Paris', tag: 'Couro', silhouette: 'corset', finish: 'leather', pattern: 'solid', basePrice: 225, metallicTrim: true },
+  { category: 'blusas', styleName: 'Blusa Ombro a Ombro Algodão', brand: 'Luna Bloom', tag: 'Algodão', silhouette: 'off_shoulder', finish: 'cotton', pattern: 'floral', basePrice: 135 },
+  { category: 'blusas', styleName: 'Cropped Moletom Algodão Soft', brand: 'Urban Loft', tag: 'Algodão', silhouette: 'cropped', finish: 'cotton', pattern: 'solid', basePrice: 145 },
+  { category: 'blusas', styleName: 'Suéter Gola Alta Lã Tricô', brand: 'Atelier du Nord', tag: 'Lã', silhouette: 'turtleneck', finish: 'wool', pattern: 'striped', basePrice: 175 },
+  // Casacos (Lã, Couro, Algodão)
+  { category: 'casacos', styleName: 'Cardigã Tricô Lã Botões', brand: 'Maison Rosé', tag: 'Lã', silhouette: 'cardigan_wool', finish: 'wool', pattern: 'solid', basePrice: 235, metallicTrim: true },
+  { category: 'casacos', styleName: 'Blazer Tweed Lã Xadrez', brand: 'Maison Rosé', tag: 'Lã', silhouette: 'blazer', finish: 'wool', pattern: 'plaid', basePrice: 295, metallicTrim: true },
+  { category: 'casacos', styleName: 'Jaqueta Biker Couro Chic', brand: 'District Zero', tag: 'Couro', silhouette: 'leather_jacket', finish: 'leather', pattern: 'solid', basePrice: 285, metallicTrim: true },
+  { category: 'casacos', styleName: 'Jaqueta Bomber Couro Atelier', brand: 'Luna Bloom', tag: 'Couro', silhouette: 'bomber_jacket', finish: 'leather', pattern: 'solid', basePrice: 265, metallicTrim: true },
+  { category: 'casacos', styleName: 'Sobretudo Trench Lã Parisien', brand: 'Velours Paris', tag: 'Lã', silhouette: 'trench_coat', finish: 'wool', pattern: 'solid', basePrice: 355, metallicTrim: true },
+  // Vestidos (Lã, Algodão, Couro, Seda)
+  { category: 'vestidos', styleName: 'Vestido Midi Algodão Orgânico', brand: 'Maison Rosé', tag: 'Algodão', silhouette: 'dress_aline', finish: 'cotton', pattern: 'floral', basePrice: 245, lengthScale: 1.0, metallicTrim: true },
+  { category: 'vestidos', styleName: 'Vestido Mini Couro Festa', brand: 'Velours Paris', tag: 'Couro', silhouette: 'dress_mini_party', finish: 'leather', pattern: 'solid', basePrice: 290, lengthScale: 0.96, metallicTrim: true },
+  { category: 'vestidos', styleName: 'Vestido Blazer Lã Alfaiataria', brand: 'Maison Rosé', tag: 'Lã', silhouette: 'dress_blazer', finish: 'wool', pattern: 'plaid', basePrice: 310, metallicTrim: true },
+  { category: 'vestidos', styleName: 'Vestido Sereia Tricô Lã Fina', brand: 'Atelier Lux', tag: 'Lã', silhouette: 'dress_mermaid', finish: 'wool', pattern: 'solid', basePrice: 375, lengthScale: 1.06, metallicTrim: true },
+  { category: 'vestidos', styleName: 'Vestido Baile Gala Veludo', brand: 'Atelier Lux', tag: 'Gala', silhouette: 'dress_ballgown', finish: 'velvet', pattern: 'solid', basePrice: 450, lengthScale: 1.04, metallicTrim: true },
+  { category: 'vestidos', styleName: 'Slip Dress Seda Alças Finas', brand: 'Velours Paris', tag: 'Seda', silhouette: 'dress_slip', finish: 'silk', pattern: 'solid', basePrice: 270, metallicTrim: true },
+  // Calças & Saias (Lã, Algodão, Couro)
+  { category: 'calcas', styleName: 'Saia Plissada Lã Xadrez', brand: 'Luna Bloom', tag: 'Lã', silhouette: 'skirt_pleated', finish: 'wool', pattern: 'plaid', basePrice: 165 },
+  { category: 'calcas', styleName: 'Saia Midi Algodão Fluida', brand: 'Maison Rosé', tag: 'Algodão', silhouette: 'skirt_midi', finish: 'cotton', pattern: 'floral', basePrice: 175 },
+  { category: 'calcas', styleName: 'Minissaia Couro Cintura Alta', brand: 'District Zero', tag: 'Couro', silhouette: 'skirt_mini', finish: 'leather', pattern: 'solid', basePrice: 170, metallicTrim: true },
+  { category: 'calcas', styleName: 'Calça Pantalona Lã Fria', brand: 'Maison Rosé', tag: 'Lã', silhouette: 'pants_wide', finish: 'wool', pattern: 'solid', basePrice: 195, metallicTrim: true },
+  { category: 'calcas', styleName: 'Calça Skinny Couro Flex', brand: 'District Zero', tag: 'Couro', silhouette: 'pants_skinny', finish: 'leather', pattern: 'solid', basePrice: 215, metallicTrim: true },
+  { category: 'calcas', styleName: 'Calça Cargo Algodão Sarja', brand: 'Luna Bloom', tag: 'Algodão', silhouette: 'pants_cargo', finish: 'cotton', pattern: 'solid', basePrice: 185, metallicTrim: true },
+  // Sapatos (Couro, Algodão)
+  { category: 'sapatos', styleName: 'Scarpin Couro Verniz Fino', brand: 'Velours Paris', tag: 'Couro', silhouette: 'shoe_heels', finish: 'leather', pattern: 'solid', basePrice: 205, metallicTrim: true },
+  { category: 'sapatos', styleName: 'Bota Cano Alto Couro Macio', brand: 'Atelier du Nord', tag: 'Couro', silhouette: 'shoe_boots', finish: 'leather', pattern: 'solid', basePrice: 255, metallicTrim: true },
+  { category: 'sapatos', styleName: 'Sandália Tiras Couro Gala', brand: 'Atelier Lux', tag: 'Couro', silhouette: 'shoe_sandals', finish: 'leather', pattern: 'solid', basePrice: 185, metallicTrim: true },
+  { category: 'sapatos', styleName: 'Mocassim Couro Clássico', brand: 'Maison Rosé', tag: 'Couro', silhouette: 'shoe_loafers', finish: 'leather', pattern: 'solid', basePrice: 190, metallicTrim: true },
+  { category: 'sapatos', styleName: 'Tênis Lona Algodão Plataforma', brand: 'Luna Bloom', tag: 'Algodão', silhouette: 'shoe_sneakers', finish: 'cotton', pattern: 'solid', basePrice: 165 },
 ];
 
 const FEMALE_HAIR_BLUEPRINTS: Array<{ styleName: string; silhouette: Hair3DSilhouette; price: number }> = [
   { styleName: 'Ondas Longas Sereia', silhouette: 'waves_long', price: 180 },
   { styleName: 'Liso Espelhado Passarela', silhouette: 'straight_sleek', price: 175 },
-  { styleName: 'Bob Francês Clássico', silhouette: 'bob_classic', price: 155 },
-  { styleName: 'Coque Alto Baile Real', silhouette: 'high_bun', price: 170 },
-  { styleName: 'Rabo de Cavalo Duplo Pop', silhouette: 'ponytail_high', price: 165 },
+  { styleName: 'Camadas Médias Repicadas', silhouette: 'layered_midi', price: 165 },
   { styleName: 'Cachos Volumosos Diva', silhouette: 'curly_voluminous', price: 185 },
+  { styleName: 'Bob Francês Assimétrico', silhouette: 'bob_classic', price: 155 },
+  { styleName: 'Pixie Cut Franja Chic', silhouette: 'pixie_chic', price: 145 },
+  { styleName: 'Coque Alto Baile Real', silhouette: 'high_bun', price: 170 },
+  { styleName: 'Rabo de Cavalo Alto', silhouette: 'ponytail_high', price: 165 },
+  { styleName: 'Semi-Preso Ondulado Atelier', silhouette: 'half_up', price: 175 },
+  { styleName: 'Tranças Duplas Estruturadas', silhouette: 'braids_twin', price: 185 },
 ];
 
 function buildMaleAmCatalog100(): ClothingItem[] {
   const items: ClothingItem[] = [];
   let index = 0;
 
-  // 12 Cabelos masculinos (6 estilos x 2 cores)
+  // 20 Cabelos masculinos (10 estilos distintos x 2 tons cada)
   for (let i = 0; i < MALE_HAIR_BLUEPRINTS.length; i++) {
     const hb = MALE_HAIR_BLUEPRINTS[i];
     for (let c = 0; c < 2; c++) {
       const hp = HAIR_PALETTES[(i * 2 + c) % HAIR_PALETTES.length];
       index++;
       items.push({
-        id: `am_m_${String(index).padStart(3, '0')}`,
+        id: `am_m3d_${String(index).padStart(3, '0')}`,
         name: `${hb.styleName} · ${hp.label}`,
         brand: 'Salon Atelier',
         category: 'cabelo',
@@ -160,12 +326,12 @@ function buildMaleAmCatalog100(): ClothingItem[] {
         zIndex: LAYER_Z_INDEX.cabelo,
         isVipOnly: false,
         isLegendary: false,
-        collectionTag: 'Hair Studio',
+        collectionTag: 'Hair Studio 3D',
         swatchColor: hp.primary,
         secondaryColor: hp.secondary,
         accentColor: hp.accent,
         pattern: 'solid',
-        description: `Penteado masculino 3D esculpido com fios anatômicos (${hp.label}).`,
+        description: `Penteado masculino 3D avançado ajustado ao crânio orgânico (${hp.label}).`,
         threeSpec: {
           hairSilhouette: hb.silhouette,
           finish: 'silk',
@@ -177,23 +343,24 @@ function buildMaleAmCatalog100(): ClothingItem[] {
     }
   }
 
-  // 88 peças distribuídas pelos 21 blueprints masculinos (total = 100 exato)
+  // 80 roupas anatômicas masculinas em Lã, Algodão e Couro (total = 100)
   let bpIdx = 0;
   let palIdx = 0;
   while (items.length < 100) {
     const bp = MALE_BLUEPRINTS[bpIdx % MALE_BLUEPRINTS.length];
     const pal = FASHION_PALETTES[palIdx % FASHION_PALETTES.length];
-    const cycle = Math.floor(palIdx / FASHION_PALETTES.length);
+    const finishLabel = FINISH_PT_LABELS[bp.finish];
+    const cycle = Math.floor(bpIdx / MALE_BLUEPRINTS.length);
     index++;
     items.push({
-      id: `am_m_${String(index).padStart(3, '0')}`,
-      name: cycle > 0 ? `${bp.styleName} ${pal.label} II` : `${bp.styleName} ${pal.label}`,
+      id: `am_m3d_${String(index).padStart(3, '0')}`,
+      name: cycle > 2 ? `${bp.styleName} ${pal.label} Ed. II` : `${bp.styleName} ${pal.label}`,
       brand: bp.brand,
       category: bp.category,
       gender: 'masculino',
       genderStyle: 'masculino',
       itemClass: 'am',
-      price: bp.basePrice + ((palIdx % 5) * 15),
+      price: bp.basePrice + ((palIdx % 4) * 15),
       zIndex: LAYER_Z_INDEX[bp.category],
       isVipOnly: false,
       isLegendary: false,
@@ -202,7 +369,7 @@ function buildMaleAmCatalog100(): ClothingItem[] {
       secondaryColor: pal.secondary,
       accentColor: pal.accent,
       pattern: bp.pattern,
-      description: `Modelagem 3D procedural em ${bp.finish} com costuras, dobras e encaixe anatômico (${pal.label}).`,
+      description: `Modelagem 3D anatômica avançada em ${finishLabel} com trama PBR realista e encaixe orgânico (${pal.label}).`,
       threeSpec: {
         garmentSilhouette: bp.silhouette,
         finish: bp.finish,
@@ -222,14 +389,14 @@ function buildFemaleAmCatalog100(): ClothingItem[] {
   const items: ClothingItem[] = [];
   let index = 0;
 
-  // 12 Cabelos femininos (6 estilos x 2 cores)
+  // 20 Cabelos femininos (10 estilos distintos x 2 tons cada)
   for (let i = 0; i < FEMALE_HAIR_BLUEPRINTS.length; i++) {
     const hb = FEMALE_HAIR_BLUEPRINTS[i];
     for (let c = 0; c < 2; c++) {
       const hp = HAIR_PALETTES[(i * 2 + c + 1) % HAIR_PALETTES.length];
       index++;
       items.push({
-        id: `am_f_${String(index).padStart(3, '0')}`,
+        id: `am_f3d_${String(index).padStart(3, '0')}`,
         name: `${hb.styleName} · ${hp.label}`,
         brand: 'Salon Atelier',
         category: 'cabelo',
@@ -240,12 +407,12 @@ function buildFemaleAmCatalog100(): ClothingItem[] {
         zIndex: LAYER_Z_INDEX.cabelo,
         isVipOnly: false,
         isLegendary: false,
-        collectionTag: 'Hair Studio',
+        collectionTag: 'Hair Studio 3D',
         swatchColor: hp.primary,
         secondaryColor: hp.secondary,
         accentColor: hp.accent,
         pattern: 'solid',
-        description: `Penteado feminino 3D com volume esculpido e reflexos naturais (${hp.label}).`,
+        description: `Penteado feminino 3D avançado com caimento natural e textura de fios (${hp.label}).`,
         threeSpec: {
           hairSilhouette: hb.silhouette,
           finish: 'silk',
@@ -257,23 +424,24 @@ function buildFemaleAmCatalog100(): ClothingItem[] {
     }
   }
 
-  // 88 peças distribuídas pelos blueprints femininos (total = 100 exato)
+  // 80 roupas anatômicas femininas em Lã, Algodão e Couro (total = 100)
   let bpIdx = 0;
   let palIdx = 2;
   while (items.length < 100) {
     const bp = FEMALE_BLUEPRINTS[bpIdx % FEMALE_BLUEPRINTS.length];
     const pal = FASHION_PALETTES[palIdx % FASHION_PALETTES.length];
-    const cycle = Math.floor(palIdx / FASHION_PALETTES.length);
+    const finishLabel = FINISH_PT_LABELS[bp.finish];
+    const cycle = Math.floor(bpIdx / FEMALE_BLUEPRINTS.length);
     index++;
     items.push({
-      id: `am_f_${String(index).padStart(3, '0')}`,
-      name: cycle > 0 ? `${bp.styleName} ${pal.label} II` : `${bp.styleName} ${pal.label}`,
+      id: `am_f3d_${String(index).padStart(3, '0')}`,
+      name: cycle > 2 ? `${bp.styleName} ${pal.label} Ed. II` : `${bp.styleName} ${pal.label}`,
       brand: bp.brand,
       category: bp.category,
       gender: 'feminino',
       genderStyle: 'feminino',
       itemClass: 'am',
-      price: bp.basePrice + ((palIdx % 5) * 15),
+      price: bp.basePrice + ((palIdx % 4) * 15),
       zIndex: LAYER_Z_INDEX[bp.category],
       isVipOnly: false,
       isLegendary: false,
@@ -282,7 +450,7 @@ function buildFemaleAmCatalog100(): ClothingItem[] {
       secondaryColor: pal.secondary,
       accentColor: pal.accent,
       pattern: bp.pattern,
-      description: `Peça 3D com pregas, extrusão chanfrada e tecido ${bp.finish} (${pal.label}).`,
+      description: `Peça 3D anatômica avançada em ${finishLabel} com pregas, costuras e textura tátil (${pal.label}).`,
       threeSpec: {
         garmentSilhouette: bp.silhouette,
         finish: bp.finish,

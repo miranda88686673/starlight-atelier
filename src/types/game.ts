@@ -60,6 +60,8 @@ export type Garment3DSilhouette =
   | 'corset'
   | 'blazer'
   | 'leather_jacket'
+  | 'bomber_jacket'
+  | 'cardigan_wool'
   | 'hoodie'
   | 'turtleneck'
   | 'off_shoulder'
@@ -136,6 +138,7 @@ export type Hair3DSilhouette =
   | 'base_chignon';
 
 export type Material3DFinish =
+  | 'wool'
   | 'cotton'
   | 'silk'
   | 'velvet'

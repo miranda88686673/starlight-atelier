@@ -22,6 +22,7 @@ import {
   LEGENDARY_CROWNS_4,
   MALE_AM_CLOTHING_100,
   SPECIAL_ACCESSORIES_NEW,
+  STANDARD_AM_ACCESSORIES,
 } from './generatedCatalog';
 
 export const NEWS_PHOTO_ASSETS = [
@@ -57,8 +58,8 @@ export const SKIN_TONES: SkinToneOption[] = [
   { id: 'cacau', label: 'Cacau Profundo', base: '#8B563E', shadow: '#683C28', blush: '#B85A56' },
 ];
 
-/** Versão do catálogo 3D: v4 remove todas as roupas antigas e deixa personagens em traje íntimo padrão */
-export const CATALOG_SCHEMA_VERSION = 4;
+/** Versão do catálogo 3D: v5 renova todos os cabelos, blusas, casacos, vestidos, calças e sapatos com modelagem 3D anatômica avançada e texturas lã/algodão/couro */
+export const CATALOG_SCHEMA_VERSION = 5;
 
 export const STARTER_IDS_BY_GENDER: Record<'feminino' | 'masculino' | 'neutro', {
   cabelo?: string;
@@ -80,10 +81,11 @@ export const STARTER_IDS_BY_GENDER: Record<'feminino' | 'masculino' | 'neutro', 
 };
 
 /**
- * Catálogo oficial v4: 100 peças masculinas (Livres AM), 100 peças femininas (Livres AM) + 4 Coroas Lendárias (2023–2026).
+ * Catálogo oficial v5: Acessórios especiais & clássicos, 4 Coroas Lendárias + 200 peças 3D anatômicas (100F + 100M).
  */
 export const INITIAL_CLOTHING_CATALOG: ClothingItem[] = [
   ...SPECIAL_ACCESSORIES_NEW,
+  ...STANDARD_AM_ACCESSORIES,
   ...LEGENDARY_CROWNS_4,
   ...FEMALE_AM_CLOTHING_100,
   ...MALE_AM_CLOTHING_100,

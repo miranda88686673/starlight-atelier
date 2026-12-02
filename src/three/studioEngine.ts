@@ -648,43 +648,165 @@ export function getFabricCanvasTexture(
   primaryHex: string,
   secondaryHex: string,
   pattern: DesignPattern = 'solid',
-  accentHex = '#D4AF37'
+  accentHex = '#D4AF37',
+  finish: Material3DFinish = 'cotton'
 ): THREE.CanvasTexture {
-  const key = `fabric_${primaryHex}_${secondaryHex}_${pattern}_${accentHex}`;
+  const key = `fabric_v2_${primaryHex}_${secondaryHex}_${pattern}_${accentHex}_${finish}`;
   const existing = textureCache.get(key);
   if (existing) return existing;
 
+  const size = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.fillStyle = primaryHex;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, size, size);
 
+    // Deterministic PRNG for realistic textile micro-fibers & hide grain
+    let seed = 7919;
+    for (let i = 0; i < finish.length; i++) seed = (seed * 31 + finish.charCodeAt(i)) >>> 0;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    // 1. Base physical fiber / hide texture according to material finish
+    if (finish === 'wool') {
+      // Malha/tricot de lã com pontos em V, mescla heathered e microfibras macias
+      const colW = 16;
+      const rowH = 12;
+      for (let row = -1; row <= size / rowH + 1; row++) {
+        for (let col = 0; col < size / colW; col++) {
+          const x = col * colW;
+          const y = row * rowH;
+
+          // Sombra de sulco entre colunas de tricot
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.moveTo(x + 1, y);
+          ctx.lineTo(x + colW * 0.5, y + rowH);
+          ctx.lineTo(x + colW - 1, y);
+          ctx.stroke();
+
+          // Realce do fio torcido em cada laçada da lã
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(x + 3, y + 1);
+          ctx.lineTo(x + colW * 0.5, y + rowH - 1);
+          ctx.stroke();
+
+          ctx.strokeStyle = secondaryHex;
+          ctx.globalAlpha = 0.18;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.moveTo(x + colW * 0.5, y + rowH - 1);
+          ctx.lineTo(x + colW - 3, y + 1);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+      // Micro-pelos e fibras orgânicas da lã
+      for (let i = 0; i < 650; i++) {
+        const fx = rand() * size;
+        const fy = rand() * size;
+        const ang = rand() * Math.PI * 2;
+        const len = 2 + rand() * 5;
+        ctx.strokeStyle = rand() > 0.45 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
+        ctx.stroke();
+      }
+    } else if (finish === 'leather') {
+      // Couro legítimo texturizado (grão pebbled orgânico, veios sutis e poros)
+      for (let i = 0; i < 520; i++) {
+        const lx = rand() * size;
+        const ly = rand() * size;
+        const rx = 2.4 + rand() * 3.8;
+        const ry = 2.0 + rand() * 3.2;
+        const rot = rand() * Math.PI;
+        const isBright = rand() > 0.46;
+
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(rot);
+        ctx.fillStyle = isBright ? 'rgba(255, 255, 255, 0.085)' : 'rgba(0, 0, 0, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.12)';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Vincos naturais sutis da pele de couro
+      ctx.strokeStyle = secondaryHex;
+      ctx.globalAlpha = 0.16;
+      for (let i = 0; i < 36; i++) {
+        const sx = rand() * size;
+        const sy = rand() * size;
+        ctx.lineWidth = 0.9 + rand() * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.quadraticCurveTo(
+          sx + (rand() - 0.5) * 32,
+          sy + (rand() - 0.5) * 32,
+          sx + (rand() - 0.5) * 48,
+          sy + (rand() - 0.5) * 48
+        );
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    } else if (finish === 'cotton' || finish === 'velvet') {
+      // Trama ortogonal nítida de algodão penteado (urdidura e trama) + fios orgânicos slub
+      const step = finish === 'velvet' ? 3 : 4;
+      for (let y = 0; y < size; y += step) {
+        ctx.fillStyle = (y / step) % 2 === 0 ? 'rgba(255,255,255,0.065)' : 'rgba(0,0,0,0.075)';
+        ctx.fillRect(0, y, size, 1.5);
+      }
+      for (let x = 0; x < size; x += step) {
+        ctx.fillStyle = (x / step) % 2 === 0 ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.065)';
+        ctx.fillRect(x, 0, 1.5, size);
+      }
+      for (let i = 0; i < 320; i++) {
+        const cx = rand() * size;
+        const cy = rand() * size;
+        const horiz = rand() > 0.5;
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+        ctx.fillRect(cx, cy, horiz ? 6 + rand() * 10 : 1, horiz ? 1 : 6 + rand() * 10);
+      }
+    }
+
+    // 2. Decorative textile patterns layered over the physical fabric grain
     if (pattern === 'striped') {
       ctx.fillStyle = secondaryHex;
-      for (let x = 0; x < 256; x += 28) {
-        ctx.fillRect(x, 0, 10, 256);
+      ctx.globalAlpha = 0.84;
+      for (let x = 0; x < size; x += 28) {
+        ctx.fillRect(x, 0, 10, size);
       }
       ctx.fillStyle = accentHex;
       ctx.globalAlpha = 0.35;
-      for (let x = 14; x < 256; x += 28) {
-        ctx.fillRect(x, 0, 2, 256);
+      for (let x = 14; x < size; x += 28) {
+        ctx.fillRect(x, 0, 2, size);
       }
       ctx.globalAlpha = 1;
     } else if (pattern === 'plaid') {
       ctx.fillStyle = secondaryHex;
-      ctx.globalAlpha = 0.5;
-      for (let i = 0; i < 256; i += 44) {
-        ctx.fillRect(i, 0, 14, 256);
-        ctx.fillRect(0, i, 256, 14);
+      ctx.globalAlpha = 0.46;
+      for (let i = 0; i < size; i += 44) {
+        ctx.fillRect(i, 0, 14, size);
+        ctx.fillRect(0, i, size, 14);
       }
       ctx.fillStyle = accentHex;
-      ctx.globalAlpha = 0.4;
-      for (let i = 22; i < 256; i += 44) {
-        ctx.fillRect(i, 0, 3, 256);
-        ctx.fillRect(0, i, 256, 3);
+      ctx.globalAlpha = 0.38;
+      for (let i = 22; i < size; i += 44) {
+        ctx.fillRect(i, 0, 3, size);
+        ctx.fillRect(0, i, size, 3);
       }
       ctx.globalAlpha = 1;
     } else if (pattern === 'floral') {
@@ -711,16 +833,16 @@ export function getFabricCanvasTexture(
       ctx.strokeStyle = secondaryHex;
       ctx.globalAlpha = 0.32;
       ctx.lineWidth = 1.5;
-      for (let i = -256; i < 512; i += 6) {
+      for (let i = -size; i < size * 2; i += 6) {
         ctx.beginPath();
         ctx.moveTo(i, 0);
-        ctx.lineTo(i + 256, 256);
+        ctx.lineTo(i + size, size);
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
     } else if (pattern === 'sequin') {
-      for (let y = 8; y < 256; y += 16) {
-        for (let x = 8; x < 256; x += 16) {
+      for (let y = 8; y < size; y += 16) {
+        for (let x = 8; x < size; x += 16) {
           ctx.fillStyle = (x + y) % 32 === 0 ? accentHex : secondaryHex;
           ctx.globalAlpha = 0.65;
           ctx.beginPath();
@@ -730,26 +852,15 @@ export function getFabricCanvasTexture(
       }
       ctx.globalAlpha = 1;
     } else if (pattern === 'neon') {
-      const grad = ctx.createLinearGradient(0, 0, 256, 256);
+      const grad = ctx.createLinearGradient(0, 0, size, size);
       grad.addColorStop(0, primaryHex);
       grad.addColorStop(0.5, secondaryHex);
       grad.addColorStop(1, accentHex);
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillRect(0, 0, size, size);
       ctx.strokeStyle = accentHex;
       ctx.lineWidth = 3;
       ctx.strokeRect(10, 10, 236, 236);
-    } else {
-      // Micro trama têxtil sutil para evitar aparência plástica lisa
-      ctx.fillStyle = secondaryHex;
-      ctx.globalAlpha = 0.14;
-      for (let y = 0; y < 256; y += 8) {
-        ctx.fillRect(0, y, 256, 2);
-      }
-      for (let x = 0; x < 256; x += 8) {
-        ctx.fillRect(x, 0, 2, 256);
-      }
-      ctx.globalAlpha = 1;
     }
   }
 
@@ -1027,77 +1138,125 @@ export function getMarbleFloorTexture(baseHex = '#EDE4D7', veinHex = '#C6B39A'):
 }
 
 export function getFabricBumpTexture(finish: Material3DFinish = 'cotton'): THREE.CanvasTexture {
-  const key = `fabric_bump_${finish}`;
+  const key = `fabric_bump_v2_${finish}`;
   const existing = textureCache.get(key);
   if (existing) return existing;
 
+  const size = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.fillStyle = '#808080';
-    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillRect(0, 0, size, size);
 
-    if (finish === 'leather') {
-      for (let y = 4; y < 128; y += 10) {
-        for (let x = 4; x < 128; x += 10) {
-          const jx = x + ((y * 7) % 5) - 2;
-          const jy = y + ((x * 3) % 5) - 2;
-          ctx.fillStyle = (x + y) % 20 === 0 ? '#A4A4A4' : '#656565';
+    let seed = 3313;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    if (finish === 'wool') {
+      // Relevo profundo de tricot em V (lã grossa e aconchegante)
+      const colW = 16;
+      const rowH = 12;
+      for (let row = -1; row <= size / rowH + 1; row++) {
+        for (let col = 0; col < size / colW; col++) {
+          const x = col * colW;
+          const y = row * rowH;
+
+          ctx.strokeStyle = '#484848';
+          ctx.lineWidth = 3.0;
           ctx.beginPath();
-          ctx.arc(jx, jy, 3.2, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + colW * 0.5, y + rowH);
+          ctx.lineTo(x + colW, y);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#D6D6D6';
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(x + 3.2, y + 0.5);
+          ctx.lineTo(x + colW * 0.5, y + rowH - 1.5);
+          ctx.lineTo(x + colW - 3.2, y + 0.5);
+          ctx.stroke();
         }
       }
+      for (let i = 0; i < 600; i++) {
+        ctx.fillStyle = rand() > 0.5 ? '#C0C0C0' : '#585858';
+        ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+      }
+    } else if (finish === 'leather') {
+      // Grão pebbled realista de couro com poros e sulcos orgânicos
+      ctx.fillStyle = '#565656';
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 680; i++) {
+        const lx = rand() * size;
+        const ly = rand() * size;
+        const rx = 2.6 + rand() * 3.8;
+        const ry = 2.1 + rand() * 3.2;
+        const rot = rand() * Math.PI;
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(rot);
+        ctx.fillStyle = rand() > 0.35 ? '#BDBDBD' : '#969696';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#3F3F3F';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.restore();
+      }
     } else if (finish === 'denim') {
-      ctx.strokeStyle = '#B8B8B8';
-      ctx.lineWidth = 2;
-      for (let i = -128; i < 256; i += 6) {
+      ctx.strokeStyle = '#C2C2C2';
+      ctx.lineWidth = 2.5;
+      for (let i = -size; i < size * 2; i += 8) {
         ctx.beginPath();
         ctx.moveTo(i, 0);
-        ctx.lineTo(i + 128, 128);
+        ctx.lineTo(i + size, size);
         ctx.stroke();
       }
-      ctx.strokeStyle = '#505050';
-      ctx.lineWidth = 1;
-      for (let i = -125; i < 256; i += 6) {
+      ctx.strokeStyle = '#4C4C4C';
+      ctx.lineWidth = 1.4;
+      for (let i = -size + 4; i < size * 2; i += 8) {
         ctx.beginPath();
         ctx.moveTo(i, 0);
-        ctx.lineTo(i + 128, 128);
+        ctx.lineTo(i + size, size);
         ctx.stroke();
       }
     } else if (finish === 'silk') {
-      for (let y = 0; y < 128; y += 4) {
+      for (let y = 0; y < size; y += 4) {
         ctx.fillStyle = y % 8 === 0 ? '#969696' : '#747474';
-        ctx.fillRect(0, y, 128, 2);
+        ctx.fillRect(0, y, size, 2);
       }
     } else if (finish === 'sequin') {
-      for (let y = 6; y < 128; y += 12) {
-        for (let x = 6; x < 128; x += 12) {
-          ctx.fillStyle = '#D0D0D0';
+      for (let y = 8; y < size; y += 16) {
+        for (let x = 8; x < size; x += 16) {
+          ctx.fillStyle = '#D8D8D8';
           ctx.beginPath();
-          ctx.arc(x + ((y / 12) % 2) * 5, y, 4.5, 0, Math.PI * 2);
+          ctx.arc(x + ((y / 16) % 2) * 6, y, 5.5, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     } else {
-      // Trama de algodão/veludo cruzada
-      for (let y = 0; y < 128; y += 6) {
-        ctx.fillStyle = y % 12 === 0 ? '#9D9D9D' : '#686868';
-        ctx.fillRect(0, y, 128, 2);
-      }
-      for (let x = 0; x < 128; x += 6) {
-        ctx.fillStyle = x % 12 === 0 ? '#A6A6A6' : '#646464';
-        ctx.fillRect(x, 0, 2, 128);
+      // Trama fina ortogonal de algodão / veludo
+      for (let y = 0; y < size; y += 5) {
+        for (let x = 0; x < size; x += 5) {
+          const over = ((x / 5) + (y / 5)) % 2 === 0;
+          ctx.fillStyle = over ? '#B0B0B0' : '#646464';
+          ctx.fillRect(x, y, 4, 4);
+        }
       }
     }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
+  tex.repeat.set(5, 5);
   tex.anisotropy = 4;
   textureCache.set(key, tex);
   return tex;
@@ -1119,11 +1278,23 @@ export function createFashionMaterial(opts: {
     opts.color,
     opts.secondaryColor || opts.color,
     opts.pattern || 'solid',
-    opts.accentColor || '#D4AF37'
+    opts.accentColor || '#D4AF37',
+    finish
   );
   const bumpMap = getFabricBumpTexture(finish);
 
   switch (finish) {
+    case 'wool':
+      return new THREE.MeshPhysicalMaterial({
+        map,
+        bumpMap,
+        bumpScale: 0.0085,
+        roughness: 0.92,
+        metalness: 0.0,
+        sheen: 1.0,
+        sheenRoughness: 0.88,
+        sheenColor: new THREE.Color(opts.color).lerp(new THREE.Color('#FFFFFF'), 0.28),
+      });
     case 'silk':
       return new THREE.MeshPhysicalMaterial({
         map,
@@ -1152,11 +1323,13 @@ export function createFashionMaterial(opts: {
       return new THREE.MeshPhysicalMaterial({
         map,
         bumpMap,
-        bumpScale: 0.0052,
+        bumpScale: 0.0072,
         roughness: 0.30,
         metalness: 0.04,
-        clearcoat: 0.52,
-        clearcoatRoughness: 0.25,
+        clearcoat: 0.54,
+        clearcoatRoughness: 0.24,
+        sheen: 0.22,
+        sheenRoughness: 0.40,
       });
     case 'metallic':
       return new THREE.MeshPhysicalMaterial({
@@ -1214,12 +1387,12 @@ export function createFashionMaterial(opts: {
       return new THREE.MeshPhysicalMaterial({
         map,
         bumpMap,
-        bumpScale: 0.0035,
+        bumpScale: 0.0046,
         roughness: 0.78,
-        metalness: 0.02,
-        sheen: 0.40,
-        sheenRoughness: 0.45,
-        sheenColor: new THREE.Color(opts.color),
+        metalness: 0.0,
+        sheen: 0.44,
+        sheenRoughness: 0.62,
+        sheenColor: new THREE.Color(opts.color).lerp(new THREE.Color('#FFFFFF'), 0.32),
       });
   }
 }

@@ -2535,7 +2535,7 @@ export function loadPlayerProgress(
       ? Array.from(
           new Set([
             ...starterIds,
-            ...parsed.ownedItemIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0),
+            ...parsed.ownedItemIds.filter((id): id is string => isKnownOrCustomItem(id)),
           ]),
         )
       : [...starterIds];
@@ -2544,20 +2544,18 @@ export function loadPlayerProgress(
     const cleanedEquipped: EquippedOutfit =
       parsed.equipped && typeof parsed.equipped === 'object'
         ? {
-            cabelo: isKnownOrCustomItem(rawEq.cabelo) ? rawEq.cabelo : rawEq.cabelo || undefined,
-            blusas: isKnownOrCustomItem(rawEq.blusas) ? rawEq.blusas : rawEq.blusas || undefined,
-            casacos: isKnownOrCustomItem(rawEq.casacos) ? rawEq.casacos : rawEq.casacos || undefined,
-            vestidos: isKnownOrCustomItem(rawEq.vestidos) ? rawEq.vestidos : rawEq.vestidos || undefined,
-            calcas: isKnownOrCustomItem(rawEq.calcas) ? rawEq.calcas : rawEq.calcas || undefined,
-            sapatos: isKnownOrCustomItem(rawEq.sapatos) ? rawEq.sapatos : rawEq.sapatos || undefined,
-            acessorios: isKnownOrCustomItem(rawEq.acessorios)
-              ? rawEq.acessorios
-              : rawEq.acessorios || undefined,
+            cabelo: isKnownOrCustomItem(rawEq.cabelo) ? rawEq.cabelo : undefined,
+            blusas: isKnownOrCustomItem(rawEq.blusas) ? rawEq.blusas : undefined,
+            casacos: isKnownOrCustomItem(rawEq.casacos) ? rawEq.casacos : undefined,
+            vestidos: isKnownOrCustomItem(rawEq.vestidos) ? rawEq.vestidos : undefined,
+            calcas: isKnownOrCustomItem(rawEq.calcas) ? rawEq.calcas : undefined,
+            sapatos: isKnownOrCustomItem(rawEq.sapatos) ? rawEq.sapatos : undefined,
+            acessorios: isKnownOrCustomItem(rawEq.acessorios) ? rawEq.acessorios : undefined,
             acessoriosSlots:
               rawEq.acessoriosSlots && typeof rawEq.acessoriosSlots === 'object'
                 ? Object.fromEntries(
                     Object.entries(rawEq.acessoriosSlots).filter(
-                      ([, id]) => typeof id === 'string' && id.trim().length > 0,
+                      ([, id]) => isKnownOrCustomItem(id),
                     ),
                   )
                 : undefined,
