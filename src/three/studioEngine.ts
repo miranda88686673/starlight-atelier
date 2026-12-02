@@ -216,6 +216,322 @@ export function getIrisCanvasTexture(gender: 'masculino' | 'feminino' | 'neutro'
   return tex;
 }
 
+export function getTigerAmberEyeTexture(): THREE.CanvasTexture {
+  const key = 'tiger_amber_eye_v1';
+  const existing = textureCache.get(key);
+  if (existing) return existing;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = 64;
+    const cy = 64;
+    const grad = ctx.createRadialGradient(cx * 0.92, cy * 0.88, 6, cx, cy, 62);
+    grad.addColorStop(0, '#FEF08A');
+    grad.addColorStop(0.35, '#FACC15');
+    grad.addColorStop(0.68, '#D97706');
+    grad.addColorStop(0.92, '#78350F');
+    grad.addColorStop(1, '#111113');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+
+    ctx.strokeStyle = 'rgba(254, 249, 195, 0.35)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 14, cy + Math.sin(a) * 14);
+      ctx.lineTo(cx + Math.cos(a) * 52, cy + Math.sin(a) * 52);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = '#14110F';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 58, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getWhiteTigerFurTexture(): THREE.CanvasTexture {
+  const key = 'white_tiger_fur_v2';
+  const existing = textureCache.get(key);
+  if (existing) return existing;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Pelagem branco-pérola suave com leve sombreamento cremoso na barriga/peito
+    const bgGrad = ctx.createLinearGradient(0, 0, size, 0);
+    bgGrad.addColorStop(0, '#ECEFF4');
+    bgGrad.addColorStop(0.28, '#F6F7FA');
+    bgGrad.addColorStop(0.5, '#FFFFFF');
+    bgGrad.addColorStop(0.72, '#F6F7FA');
+    bgGrad.addColorStop(1, '#ECEFF4');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Micro-fios direcionais suaves para visual peludo orgânico
+    let seed = 8821;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 1800; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const len = 6 + rand() * 14;
+      ctx.strokeStyle = rand() > 0.45 ? 'rgba(226, 232, 240, 0.42)' : 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1 + rand() * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rand() - 0.5) * 4, y + len);
+      ctx.stroke();
+    }
+
+    // Listras orgânicas afiladas nas laterais e dorso (u=0 e u=1 são dorso, u=0.5 é peito/barriga branca)
+    const drawTaperedStripe = (
+      x0: number,
+      y0: number,
+      cx: number,
+      cy: number,
+      x1: number,
+      y1: number,
+      w0: number,
+      w1: number
+    ) => {
+      const steps = 18;
+      const leftPts: Array<[number, number]> = [];
+      const rightPts: Array<[number, number]> = [];
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const inv = 1 - t;
+        const px = inv * inv * x0 + 2 * inv * t * cx + t * t * x1;
+        const py = inv * inv * y0 + 2 * inv * t * cy + t * t * y1;
+        const tx = 2 * inv * (cx - x0) + 2 * t * (x1 - cx);
+        const ty = 2 * inv * (cy - y0) + 2 * t * (y1 - cy);
+        const mag = Math.hypot(tx, ty) || 1;
+        const nx = -ty / mag;
+        const ny = tx / mag;
+        const taper = Math.sin(Math.min(1, t * 1.05) * Math.PI * 0.92);
+        const halfW = THREE.MathUtils.lerp(w0, w1, t) * (0.25 + 0.75 * taper);
+        leftPts.push([px + nx * halfW, py + ny * halfW]);
+        rightPts.unshift([px - nx * halfW, py - ny * halfW]);
+      }
+      ctx.fillStyle = '#1B1618';
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0][0], leftPts[0][1]);
+      for (let k = 1; k < leftPts.length; k++) ctx.lineTo(leftPts[k][0], leftPts[k][1]);
+      for (let k = 0; k < rightPts.length; k++) ctx.lineTo(rightPts[k][0], rightPts[k][1]);
+      ctx.closePath();
+      ctx.fill();
+    };
+
+    const stripeYs = [62, 118, 174, 232, 290, 348, 404, 456];
+    stripeYs.forEach((sy, idx) => {
+      const reach = idx % 2 === 0 ? 156 : 128;
+      const wBase = idx % 2 === 0 ? 12 : 9.5;
+      // Lado esquerdo (u ~ 0 -> 0.30)
+      drawTaperedStripe(-8, sy, 76, sy + 18, reach, sy + 36, wBase, 2.2);
+      // Lado direito espelhado (u ~ 1 -> 0.70)
+      drawTaperedStripe(size + 8, sy, size - 76, sy + 18, size - reach, sy + 36, wBase, 2.2);
+      // Bifurcação natural nas faixas principais
+      if (idx % 2 === 0 && idx < 6) {
+        drawTaperedStripe(52, sy + 14, 96, sy + 34, 138, sy + 54, 7.5, 1.8);
+        drawTaperedStripe(size - 52, sy + 14, size - 96, sy + 34, size - 138, sy + 54, 7.5, 1.8);
+      }
+    });
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getWhiteTigerFaceTexture(): THREE.CanvasTexture {
+  const key = 'white_tiger_face_v2';
+  const existing = textureCache.get(key);
+  if (existing) return existing;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // u = 0.5 é a frente exata do focinho, v = 0 (y = size) é queixo/pescoço, v = 1 (y = 0) é topo da cabeça
+    ctx.fillStyle = '#F7F8FA';
+    ctx.fillRect(0, 0, size, size);
+
+    // Suave clareamento nas bochechas e focinho + sombra delicada nas laterais
+    const faceGlow = ctx.createRadialGradient(256, 290, 24, 256, 260, 210);
+    faceGlow.addColorStop(0, '#FFFFFF');
+    faceGlow.addColorStop(0.55, '#F5F6F9');
+    faceGlow.addColorStop(1, '#E2E6EE');
+    ctx.fillStyle = faceGlow;
+    ctx.fillRect(0, 0, size, size);
+
+    const drawMirrorCurve = (
+      pts: Array<[number, number]>,
+      widthStart: number,
+      widthEnd: number,
+      color = '#1A1415'
+    ) => {
+      for (const side of [-1, 1]) {
+        ctx.strokeStyle = color;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 0; i < pts.length - 1; i++) {
+          const t = i / Math.max(1, pts.length - 1);
+          ctx.lineWidth = THREE.MathUtils.lerp(widthStart, widthEnd, t);
+          ctx.beginPath();
+          ctx.moveTo(256 + side * pts[i][0], pts[i][1]);
+          ctx.lineTo(256 + side * pts[i + 1][0], pts[i + 1][1]);
+          ctx.stroke();
+        }
+      }
+    };
+
+    // Listras frontais icônicas na testa (estilo chama de tigre como em image_4.png)
+    ctx.strokeStyle = '#1A1415';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(256, 118);
+    ctx.quadraticCurveTo(256, 152, 256, 186);
+    ctx.stroke();
+
+    drawMirrorCurve(
+      [
+        [10, 128],
+        [24, 150],
+        [40, 174],
+        [28, 190],
+      ],
+      6.5,
+      2.2
+    );
+    drawMirrorCurve(
+      [
+        [22, 92],
+        [46, 118],
+        [66, 148],
+        [52, 168],
+      ],
+      7.5,
+      2.4
+    );
+    drawMirrorCurve(
+      [
+        [56, 86],
+        [82, 118],
+        [98, 154],
+        [86, 180],
+      ],
+      8.5,
+      2.5
+    );
+
+    // Traços expressivos acima dos olhos e linha lacrimal escura
+    drawMirrorCurve(
+      [
+        [26, 206],
+        [46, 198],
+        [66, 208],
+      ],
+      5.5,
+      2.2
+    );
+    drawMirrorCurve(
+      [
+        [19, 254],
+        [34, 240],
+        [52, 238],
+      ],
+      4.5,
+      2.5
+    );
+
+    // Listras orgânicas nas bochechas e têmporas (como image_4.png)
+    drawMirrorCurve(
+      [
+        [78, 224],
+        [114, 244],
+        [142, 274],
+        [118, 294],
+      ],
+      8,
+      2.5
+    );
+    drawMirrorCurve(
+      [
+        [72, 272],
+        [112, 296],
+        [146, 326],
+        [104, 344],
+      ],
+      9,
+      2.5
+    );
+    drawMirrorCurve(
+      [
+        [58, 324],
+        [96, 346],
+        [136, 368],
+      ],
+      8,
+      2.2
+    );
+
+    // Pontos dos bigodes no focinho (muzzle spots como em image_4.png)
+    ctx.fillStyle = '#1E191A';
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 4; col++) {
+          const px = 256 + side * (16 + col * 8.5 + row * 2);
+          const py = 294 + row * 9.5 + col * 1.5;
+          ctx.beginPath();
+          ctx.arc(px, py, 2.3 - row * 0.25, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Linha suave da boca sob o focinho
+    ctx.strokeStyle = '#231B1C';
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.moveTo(256, 314);
+    ctx.lineTo(256, 330);
+    ctx.moveTo(256, 328);
+    ctx.quadraticCurveTo(234, 338, 218, 329);
+    ctx.moveTo(256, 328);
+    ctx.quadraticCurveTo(278, 338, 294, 329);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textureCache.set(key, tex);
+  return tex;
+}
+
 export function getForgedDarkIronTextures(): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;

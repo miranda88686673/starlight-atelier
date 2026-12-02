@@ -888,6 +888,9 @@ function buildDefaultLegendaryLaunchMap(baseTs: number = Date.now()): Record<str
     legendary_cetro_cristal_raios: baseTs,
     legendary_relogio_ouro_preto: baseTs,
     legendary_dragao_negro_eclipse: baseTs,
+    legendary_coroa_cristal_azul: baseTs,
+    legendary_asas_cristal_azul: baseTs,
+    legendary_cetro_cristal_azul: baseTs,
   };
 }
 

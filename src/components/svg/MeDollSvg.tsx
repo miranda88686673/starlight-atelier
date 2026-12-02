@@ -384,15 +384,21 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
             (dynAcc) =>
               dynAcc.threeSpec?.garmentSilhouette === 'acc_wings' ||
               dynAcc.id === 'legendary_asas_anjo_negras' ||
+              dynAcc.id === 'legendary_asas_cristal_azul' ||
               dynAcc.accessorySlot === 'back',
           )
           .map((wingsAcc) => {
             if (wingsAcc.customLayerPngUrl) {
               return <React.Fragment key={wingsAcc.id}>{renderCustomPngLayer(wingsAcc)}</React.Fragment>;
             }
-            const primaryBlack = wingsAcc.swatchColor || '#0E0E13';
-            const secondaryBlack = wingsAcc.secondaryColor || '#1E1B24';
-            const eyeRed = wingsAcc.accentColor || '#EF4444';
+            const isBlueCrystalWings =
+              wingsAcc.id === 'legendary_asas_cristal_azul' ||
+              wingsAcc.id.includes('cristal') ||
+              wingsAcc.threeSpec?.finish === 'crystal';
+            const primaryWing = isBlueCrystalWings ? '#1D4ED8' : wingsAcc.swatchColor || '#0E0E13';
+            const secondaryWing = isBlueCrystalWings ? '#7DD3FC' : wingsAcc.secondaryColor || '#1E1B24';
+            const wingStroke = isBlueCrystalWings ? '#BAE6FD' : '#2A2736';
+            const gemFill = isBlueCrystalWings ? '#E0F2FE' : wingsAcc.accentColor || '#EF4444';
             return (
               <g key={wingsAcc.id}>
                 {/* Asa Esquerda */}
@@ -406,20 +412,29 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
                   />
                   <path
                     d="M126,158 C96,120 56,96 24,104 C38,128 36,152 26,174 C44,174 54,190 44,212 C64,208 76,222 70,244 C94,226 112,212 128,196 Z"
-                    fill={primaryBlack}
-                    stroke="#2A2736"
+                    fill={primaryWing}
+                    fillOpacity={isBlueCrystalWings ? 0.85 : 1}
+                    stroke={wingStroke}
                     strokeWidth="1.4"
                   />
                   <path
                     d="M122,166 C94,138 64,122 40,128 C54,146 54,166 48,184 C72,182 94,188 122,186 Z"
-                    fill={secondaryBlack}
-                    opacity="0.9"
+                    fill={secondaryWing}
+                    opacity={isBlueCrystalWings ? 0.72 : 0.9}
                   />
-                  {/* Olho vermelho na ponta da asa esquerda */}
-                  <ellipse cx="32" cy="108" rx="9" ry="5.5" transform="rotate(-18 32 108)" fill="#07070A" stroke="#3F3F46" strokeWidth="1.2" />
-                  <circle cx="32" cy="108" r="4.4" fill={eyeRed} />
-                  <ellipse cx="32" cy="108" rx="1.4" ry="4" fill="#090305" />
-                  <circle cx="30.6" cy="106.5" r="1.1" fill="#FCA5A5" />
+                  {isBlueCrystalWings ? (
+                    <>
+                      <polygon points="32,102 36,108 32,114 28,108" fill={gemFill} stroke="#38BDF8" strokeWidth="1" />
+                      <polygon points="74,148 77,153 74,158 71,153" fill={gemFill} stroke="#38BDF8" strokeWidth="0.9" />
+                    </>
+                  ) : (
+                    <>
+                      <ellipse cx="32" cy="108" rx="9" ry="5.5" transform="rotate(-18 32 108)" fill="#07070A" stroke="#3F3F46" strokeWidth="1.2" />
+                      <circle cx="32" cy="108" r="4.4" fill={gemFill} />
+                      <ellipse cx="32" cy="108" rx="1.4" ry="4" fill="#090305" />
+                      <circle cx="30.6" cy="106.5" r="1.1" fill="#FCA5A5" />
+                    </>
+                  )}
                 </g>
 
                 {/* Asa Direita */}
@@ -433,20 +448,29 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
                   />
                   <path
                     d="M154,158 C184,120 224,96 256,104 C242,128 244,152 254,174 C236,174 226,190 236,212 C216,208 204,222 210,244 C186,226 168,212 152,196 Z"
-                    fill={primaryBlack}
-                    stroke="#2A2736"
+                    fill={primaryWing}
+                    fillOpacity={isBlueCrystalWings ? 0.85 : 1}
+                    stroke={wingStroke}
                     strokeWidth="1.4"
                   />
                   <path
                     d="M158,166 C186,138 216,122 240,128 C226,146 226,166 232,184 C208,182 186,188 158,186 Z"
-                    fill={secondaryBlack}
-                    opacity="0.9"
+                    fill={secondaryWing}
+                    opacity={isBlueCrystalWings ? 0.72 : 0.9}
                   />
-                  {/* Olho vermelho na ponta da asa direita */}
-                  <ellipse cx="248" cy="108" rx="9" ry="5.5" transform="rotate(18 248 108)" fill="#07070A" stroke="#3F3F46" strokeWidth="1.2" />
-                  <circle cx="248" cy="108" r="4.4" fill={eyeRed} />
-                  <ellipse cx="248" cy="108" rx="1.4" ry="4" fill="#090305" />
-                  <circle cx="246.6" cy="106.5" r="1.1" fill="#FCA5A5" />
+                  {isBlueCrystalWings ? (
+                    <>
+                      <polygon points="248,102 252,108 248,114 244,108" fill={gemFill} stroke="#38BDF8" strokeWidth="1" />
+                      <polygon points="206,148 209,153 206,158 203,153" fill={gemFill} stroke="#38BDF8" strokeWidth="0.9" />
+                    </>
+                  ) : (
+                    <>
+                      <ellipse cx="248" cy="108" rx="9" ry="5.5" transform="rotate(18 248 108)" fill="#07070A" stroke="#3F3F46" strokeWidth="1.2" />
+                      <circle cx="248" cy="108" r="4.4" fill={gemFill} />
+                      <ellipse cx="248" cy="108" rx="1.4" ry="4" fill="#090305" />
+                      <circle cx="246.6" cy="106.5" r="1.1" fill="#FCA5A5" />
+                    </>
+                  )}
                 </g>
               </g>
             );
@@ -2127,33 +2151,37 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
           }
           if (dynAcc.threeSpec?.garmentSilhouette === 'acc_white_tiger' || dynAcc.id === 'legendary_tigre_branco') {
             return (
-              <g key={dynAcc.id} transform="translate(206, 430)">
+              <g key={dynAcc.id} transform="translate(68, 430)">
                 {/* Cauda listrada */}
                 <path d="M-16,14 Q-32,8 -30,-4" fill="none" stroke="#F8FAFC" strokeWidth="4.2" strokeLinecap="round" />
                 <path d="M-24,10 L-22,6 M-30,4 L-27,1" stroke="#18181B" strokeWidth="2.2" strokeLinecap="round" />
-                {/* Patas brancas */}
-                <rect x="-14" y="16" width="5" height="16" rx="2.5" fill="#F8FAFC" stroke="#18181B" strokeWidth="0.9" />
-                <rect x="-6" y="17" width="5" height="15" rx="2.5" fill="#E2E8F0" stroke="#18181B" strokeWidth="0.9" />
+                {/* Patas brancas sentadas */}
+                <rect x="-12" y="16" width="5" height="16" rx="2.5" fill="#F8FAFC" stroke="#18181B" strokeWidth="0.9" />
+                <rect x="-4" y="17" width="5" height="15" rx="2.5" fill="#E2E8F0" stroke="#18181B" strokeWidth="0.9" />
                 <rect x="6" y="16" width="5" height="16" rx="2.5" fill="#F8FAFC" stroke="#18181B" strokeWidth="0.9" />
                 <rect x="13" y="17" width="5" height="15" rx="2.5" fill="#E2E8F0" stroke="#18181B" strokeWidth="0.9" />
-                {/* Corpo branco com listras pretas */}
-                <ellipse cx="0" cy="12" rx="18" ry="11" fill="#F8FAFC" stroke="#334155" strokeWidth="1.1" />
+                {/* Corpo branco sentado com listras pretas */}
+                <ellipse cx="0" cy="12" rx="16" ry="12.5" fill="#F8FAFC" stroke="#334155" strokeWidth="1.1" />
                 <path d="M-9,3 Q-8,12 -10,19 M-2,2 Q-1,12 -3,20 M5,3 Q6,12 4,19" fill="none" stroke="#18181B" strokeWidth="2.2" strokeLinecap="round" />
-                {/* Cabeça felina e orelhas */}
-                <circle cx="15" cy="1" r="9.5" fill="#F8FAFC" stroke="#334155" strokeWidth="1.1" />
-                <circle cx="9" cy="-7" r="3.4" fill="#F8FAFC" stroke="#18181B" strokeWidth="1" />
-                <circle cx="20" cy="-7" r="3.4" fill="#F8FAFC" stroke="#18181B" strokeWidth="1" />
-                <path d="M13,-5 L15,-2 M17,-5 L15,-2" stroke="#18181B" strokeWidth="1.5" strokeLinecap="round" />
-                <circle cx="12.5" cy="0" r="1.5" fill="#38BDF8" />
-                <circle cx="18.5" cy="0" r="1.5" fill="#38BDF8" />
-                <ellipse cx="16" cy="4.2" rx="3.2" ry="2.2" fill="#FFFFFF" />
-                <polygon points="14.6,3 17.4,3 16,5" fill="#F472B6" />
+                {/* Coleira escura com detalhe dourado e rubi */}
+                <ellipse cx="10" cy="6" rx="7" ry="3.2" fill="#1C1B20" stroke="#D4AF37" strokeWidth="1.2" />
+                <circle cx="12" cy="8.6" r="1.4" fill="#DC2626" />
+                {/* Cabeça felina, olhos âmbar e orelhas */}
+                <circle cx="14" cy="-2" r="9.5" fill="#F8FAFC" stroke="#334155" strokeWidth="1.1" />
+                <circle cx="8" cy="-10" r="3.4" fill="#F8FAFC" stroke="#18181B" strokeWidth="1" />
+                <circle cx="19" cy="-10" r="3.4" fill="#F8FAFC" stroke="#18181B" strokeWidth="1" />
+                <path d="M12,-8 L14,-5 M16,-8 L14,-5" stroke="#18181B" strokeWidth="1.5" strokeLinecap="round" />
+                <circle cx="11.5" cy="-3" r="1.6" fill="#F59E0B" />
+                <circle cx="17.5" cy="-3" r="1.6" fill="#F59E0B" />
+                <ellipse cx="15" cy="1.2" rx="3.2" ry="2.2" fill="#FFFFFF" />
+                <polygon points="13.6,0 16.4,0 15,2" fill="#F472B6" />
               </g>
             );
           }
           if (
             dynAcc.threeSpec?.garmentSilhouette === 'acc_wings' ||
             dynAcc.id === 'legendary_asas_anjo_negras' ||
+            dynAcc.id === 'legendary_asas_cristal_azul' ||
             dynAcc.accessorySlot === 'back'
           ) {
             return null;
@@ -2189,14 +2217,46 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
               </g>
             );
           }
-          if (dynAcc.threeSpec?.garmentSilhouette === 'acc_scepter' || dynAcc.id === 'legendary_cetro_cristal_raios' || dynAcc.templateId === 'tpl_cetro') {
+          if (
+            dynAcc.threeSpec?.garmentSilhouette === 'acc_scepter' ||
+            dynAcc.id === 'legendary_cetro_cristal_raios' ||
+            dynAcc.id === 'legendary_cetro_cristal_azul' ||
+            dynAcc.templateId === 'tpl_cetro'
+          ) {
             const sx = isMasc ? 202 : 206;
             const sy = 190;
-            const isLightning = dynAcc.id === 'legendary_cetro_cristal_raios' || dynAcc.pattern === 'neon';
+            const isBlueCrystal =
+              dynAcc.id === 'legendary_cetro_cristal_azul' ||
+              (dynAcc.id.includes('cristal') && dynAcc.id.includes('azul')) ||
+              (dynAcc.threeSpec?.finish === 'crystal' &&
+                dynAcc.id !== 'legendary_cetro_cristal_raios' &&
+                dynAcc.pattern !== 'neon' &&
+                (dynAcc.swatchColor?.toLowerCase() === '#1d4ed8' ||
+                  dynAcc.swatchColor?.toLowerCase() === '#2563eb' ||
+                  dynAcc.id.includes('cristal')));
+            const isLightning =
+              !isBlueCrystal &&
+              (dynAcc.id === 'legendary_cetro_cristal_raios' || dynAcc.pattern === 'neon');
             return (
               <g key={dynAcc.id}>
-                <line x1={sx} y1="196" x2={sx + 9} y2="334" stroke={isLightning ? '#14141A' : '#D97706'} strokeWidth="3.6" strokeLinecap="round" />
-                {isLightning ? (
+                <line
+                  x1={sx}
+                  y1="196"
+                  x2={sx + 9}
+                  y2="334"
+                  stroke={isBlueCrystal ? '#1E3A8A' : isLightning ? '#14141A' : '#D97706'}
+                  strokeWidth="3.6"
+                  strokeLinecap="round"
+                />
+                {isBlueCrystal ? (
+                  <>
+                    <polygon points={`${sx - 5},198 ${sx - 2},189 ${sx + 2},198`} fill="#1D4ED8" stroke="#93C5FD" strokeWidth="0.6" />
+                    <polygon points={`${sx + 5},198 ${sx + 2},189 ${sx - 2},198`} fill="#1D4ED8" stroke="#93C5FD" strokeWidth="0.6" />
+                    <ellipse cx={sx} cy="183" rx="11" ry="4" fill="none" stroke="#BAE6FD" strokeWidth="1" transform={`rotate(-14 ${sx} 183)`} />
+                    <polygon points={`${sx},167 ${sx + 7},183 ${sx},197 ${sx - 7},183`} fill="#2563EB" stroke="#BAE6FD" strokeWidth="1" />
+                    <polygon points={`${sx},172 ${sx + 3.5},183 ${sx},192 ${sx - 3.5},183`} fill="#E0F2FE" />
+                  </>
+                ) : isLightning ? (
                   <>
                     {/* Garras pretas e cristal vermelho */}
                     <path d={`M${sx - 6},197 Q${sx},204 ${sx + 6},197`} fill="none" stroke="#272730" strokeWidth="2" />
@@ -2216,14 +2276,30 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
               </g>
             );
           }
-          if (dynAcc.threeSpec?.garmentSilhouette === 'acc_crown' || dynAcc.id === 'legendary_coroa_negra_diamantes' || dynAcc.templateId === 'tpl_coroa' || dynAcc.templateId === 'acc_coroa_imperial_vip') {
+          if (
+            dynAcc.threeSpec?.garmentSilhouette === 'acc_crown' ||
+            dynAcc.id === 'legendary_coroa_negra_diamantes' ||
+            dynAcc.id === 'legendary_coroa_cristal_azul' ||
+            dynAcc.templateId === 'tpl_coroa' ||
+            dynAcc.templateId === 'acc_coroa_imperial_vip'
+          ) {
             const isBlackRed = dynAcc.id === 'legendary_coroa_negra_diamantes';
+            const isBlueCrystal =
+              dynAcc.id === 'legendary_coroa_cristal_azul' ||
+              dynAcc.id.includes('cristal') ||
+              (dynAcc.threeSpec?.finish === 'crystal' &&
+                !isBlackRed &&
+                !dynAcc.id.includes('2023') &&
+                !dynAcc.id.includes('2024') &&
+                !dynAcc.id.includes('2025') &&
+                !dynAcc.id.includes('2026'));
             return (
               <g key={dynAcc.id}>
                 <polygon
                   points="114,55 120,31 130,44 140,22 150,44 160,31 166,55"
-                  fill={isBlackRed ? '#111116' : dynAcc.swatchColor}
-                  stroke={isBlackRed ? '#27272E' : '#B45309'}
+                  fill={isBlackRed ? '#111116' : isBlueCrystal ? '#1D4ED8' : dynAcc.swatchColor}
+                  fillOpacity={isBlueCrystal ? 0.9 : 1}
+                  stroke={isBlackRed ? '#27272E' : isBlueCrystal ? '#BAE6FD' : '#B45309'}
                   strokeWidth="1.3"
                 />
                 {isBlackRed ? (
@@ -2233,6 +2309,14 @@ export const MeDollSvg: React.FC<MeDollSvgProps> = ({
                     <polygon points="158,40 161,45 158,50 155,45" fill="#EF4444" />
                     <circle cx="131" cy="50" r="2" fill="#EF4444" />
                     <circle cx="149" cy="50" r="2" fill="#EF4444" />
+                  </>
+                ) : isBlueCrystal ? (
+                  <>
+                    <polygon points="140,27 145,38 140,49 135,38" fill="#E0F2FE" stroke="#7DD3FC" strokeWidth="0.9" />
+                    <polygon points="122,38 125,46 122,53 119,46" fill="#7DD3FC" />
+                    <polygon points="158,38 161,46 158,53 155,46" fill="#7DD3FC" />
+                    <polygon points="131,42 133,49 131,54 129,49" fill="#BAE6FD" />
+                    <polygon points="149,42 151,49 149,54 147,49" fill="#BAE6FD" />
                   </>
                 ) : (
                   <circle cx="140" cy="42" r="3" fill={dynAcc.accentColor || '#E0F2FE'} />

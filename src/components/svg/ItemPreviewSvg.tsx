@@ -43,7 +43,8 @@ export const ItemPreviewSvg: React.FC<ItemPreviewSvgProps> = ({
     }
     if (
       item.threeSpec?.garmentSilhouette === 'acc_wings' ||
-      item.id === 'legendary_asas_anjo_negras'
+      item.id === 'legendary_asas_anjo_negras' ||
+      item.id === 'legendary_asas_cristal_azul'
     ) {
       return { x: 18, y: 86, w: 244, h: 176 };
     }
@@ -56,6 +57,7 @@ export const ItemPreviewSvg: React.FC<ItemPreviewSvgProps> = ({
     if (
       item.id === 'acc_cetro_real_vip' ||
       item.id === 'legendary_cetro_cristal_raios' ||
+      item.id === 'legendary_cetro_cristal_azul' ||
       item.threeSpec?.garmentSilhouette === 'acc_scepter' ||
       item.templateId === 'tpl_cetro'
     ) {
@@ -82,6 +84,7 @@ export const ItemPreviewSvg: React.FC<ItemPreviewSvgProps> = ({
       item.id === 'acc_coroa_imperial_vip' ||
       item.id === 'acc_coroa_diamante_soberana_vip' ||
       item.id === 'legendary_coroa_negra_diamantes' ||
+      item.id === 'legendary_coroa_cristal_azul' ||
       item.threeSpec?.garmentSilhouette === 'acc_crown' ||
       item.templateId === 'tpl_coroa' ||
       item.templateId === 'tpl_chapeu' ||
